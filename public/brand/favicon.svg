@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" role="img" aria-label="Favicon Kosly">
+  <!-- Simplified house silhouette for 16px clarity -->
+  <path
+    d="M16 3L4 12.5V27C4 28.1 4.9 29 6 29H26C27.1 29 28 28.1 28 27V12.5L16 3Z"
+    fill="#0F6E56"
+  />
+  <path
+    d="M11.5 14V24.5M11.5 19.5L20 14M15 17.2L20.8 24.5"
+    stroke="#FFFFFF"
+    stroke-width="2.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

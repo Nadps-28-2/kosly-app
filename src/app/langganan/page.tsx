@@ -1,0 +1,590 @@
+"use client";
+
+import React, { useState, useEffect } from "react";
+import {
+  formatDateID,
+  formatFullDateID,
+  formatRupiah,
+} from "@/lib/format";
+import { PlanStatus } from "@/types/kosly";
+import { useKosly } from "@/context/KoslyContext";
+import { AccountStatusBanner } from "@/components/AccountStatusBanner";
+import { StatusBadge } from "@/components/StatusBadge";
+import {
+  CheckCircleIcon,
+  WalletIcon,
+  XIcon,
+} from "@/components/Icons";
+
+const PAYMENT_CHANNELS = [
+  { id: "QRIS", label: "QRIS (Semua e-wallet & mobile banking)" },
+  { id: "BCA Virtual Account", label: "BCA Virtual Account" },
+  { id: "Mandiri Virtual Account", label: "Mandiri Virtual Account" },
+  { id: "GoPay / ShopeePay", label: "GoPay / ShopeePay" },
+];
+
+const SUBSCRIPTION_PLANS = [
+  { id: "monthly", name: "Paket Kosly Pro (1 Bulan)", price: 79000, original: 99000, duration: "1 Bulan", savings: "Hemat Rp20.000" },
+  { id: "quarterly", name: "Paket Kosly Pro (3 Bulan)", price: 210000, original: 297000, duration: "3 Bulan", savings: "Hemat Rp87.000" },
+  { id: "yearly", name: "Paket Kosly Pro (1 Tahun)", price: 750000, original: 1188000, duration: "1 Tahun", savings: "Hemat Rp438.000" },
+];
+
+declare global {
+  interface Window {
+    snap?: {
+      pay: (
+        token: string,
+        options: {
+          onSuccess?: (result: any) => void;
+          onPending?: (result: any) => void;
+          onError?: (result: any) => void;
+          onClose?: () => void;
+        }
+      ) => void;
+    };
+  }
+}
+
+export default function LanggananPage() {
+  const { refreshSubscription, account: ctxAccount, subscriptionPayments: ctxPayments, showToast } = useKosly();
+  // Seed from context so the card renders immediately without a stale flash
+  const [account, setAccount] = useState<any>(ctxAccount);
+  const [subscriptionPayments, setSubscriptionPayments] = useState<any[]>(ctxPayments);
+  const [loading, setLoading] = useState(true);
+  const [snapModalOpen, setSnapModalOpen] = useState(false);
+  const [selectedPlan, setSelectedPlan] = useState("monthly");
+  const [pricing, setPricing] = useState({
+    monthlyPrice: 79000,
+    quarterlyPrice: 210000,
+    yearlyPrice: 750000,
+  });
+
+  const SUBSCRIPTION_PLANS = [
+    { id: "monthly", name: "Paket Kosly Pro (1 Bulan)", price: pricing.monthlyPrice, original: pricing.monthlyPrice + 20000, duration: "1 Bulan", savings: "Hemat Rp20.000" },
+    { id: "quarterly", name: "Paket Kosly Pro (3 Bulan)", price: pricing.quarterlyPrice, original: pricing.monthlyPrice * 3, duration: "3 Bulan", savings: "Hemat terbaik" },
+    { id: "yearly", name: "Paket Kosly Pro (1 Tahun)", price: pricing.yearlyPrice, original: pricing.monthlyPrice * 12, duration: "1 Tahun", savings: "Hemat 12 Bulan" },
+  ];
+
+  const fetchStatus = async () => {
+    try {
+      const res = await fetch("/api/subscription/status");
+      const json = await res.json();
+      if (res.ok && json.success) {
+        if (json.account) {
+          setAccount(json.account);
+        }
+        if (json.payments) {
+          setSubscriptionPayments(json.payments);
+        }
+      }
+    } catch (err) {
+      console.error("Gagal mengambil status langganan:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const verifyAndFetch = async (orderId?: string) => {
+    try {
+      await fetch("/api/subscription/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId }),
+      });
+    } catch (err) {
+      console.error("Gagal verifikasi pembayaran:", err);
+    } finally {
+      await fetchStatus();
+      await refreshSubscription();
+    }
+  };
+
+  useEffect(() => {
+    fetchStatus();
+    fetch("/api/public/settings")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.settings) {
+          setPricing({
+            monthlyPrice: Number(d.settings.monthlyPrice) || 79000,
+            quarterlyPrice: Number(d.settings.quarterlyPrice) || 210000,
+            yearlyPrice: Number(d.settings.yearlyPrice) || 750000,
+          });
+        }
+      })
+      .catch(() => {});
+
+    // Load Midtrans Snap script dynamically
+    const isProd = process.env.NEXT_PUBLIC_MIDTRANS_IS_PRODUCTION === "true";
+    const clientKey = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || "";
+    const scriptUrl = isProd
+      ? "https://app.midtrans.com/snap/snap.js"
+      : "https://app.sandbox.midtrans.com/snap/snap.js";
+
+    if (!document.getElementById("midtrans-snap-script")) {
+      const script = document.createElement("script");
+      script.id = "midtrans-snap-script";
+      script.src = scriptUrl;
+      script.setAttribute("data-client-key", clientKey);
+      document.body.appendChild(script);
+    }
+  }, []);
+
+  const renderPlanBadge = (status: PlanStatus | string) => {
+    if (status === "aktif" || status === "active") return <StatusBadge variant="lunas" label="Aktif" />;
+    if (status === "trial")
+      return <StatusBadge variant="jatuh_tempo" label={`Trial ${account.trialDays ?? ctxAccount.trialDays ?? 7} Hari`} />;
+    if (status === "tenggang")
+      return <StatusBadge variant="jatuh_tempo" label="Masa Tenggang" />;
+    return <StatusBadge variant="terlambat" label="Read-Only" />;
+  };
+
+  const handleCheckout = async (method: string) => {
+    try {
+      const res = await fetch("/api/subscription/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ metode: method, planType: selectedPlan }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        showToast({ 
+          title: "Gagal membuat transaksi", 
+          detail: json.error || "Terjadi kesalahan saat memproses checkout.", 
+          tone: "warning" 
+        });
+        return;
+      }
+
+      setSnapModalOpen(false);
+
+      if (json.token && window.snap) {
+        window.snap.pay(json.token, {
+          onSuccess: async (result) => {
+            console.log("Midtrans payment success:", result);
+            showToast({ title: "Pembayaran Berhasil", detail: "Terima kasih! Langganan Anda sedang diperbarui.", tone: "success" });
+            await verifyAndFetch(json.orderId);
+          },
+          onPending: async (result) => {
+            console.log("Midtrans payment pending:", result);
+            showToast({ title: "Pembayaran Tertunda", detail: "Silakan selesaikan pembayaran sesuai instruksi di aplikasi pembayaran Anda.", tone: "warning" });
+            await verifyAndFetch(json.orderId);
+          },
+          onError: async (result) => {
+            console.error("Midtrans payment error:", result);
+            showToast({ title: "Pembayaran Gagal", detail: "Pembayaran gagal atau dibatalkan. Silakan coba kembali.", tone: "warning" });
+            await verifyAndFetch(json.orderId);
+          },
+          onClose: async () => {
+            await verifyAndFetch(json.orderId);
+          },
+        });
+      } else if (json.redirectUrl) {
+        window.location.href = json.redirectUrl;
+      } else {
+        // Simulation mode
+        showToast({ title: "Simulasi Pembayaran", detail: "Transaksi berhasil diproses (Mode Simulasi).", tone: "success" });
+        await verifyAndFetch(json.orderId);
+      }
+    } catch (err: any) {
+      console.error("Checkout error:", err);
+      showToast({ title: "Kesalahan Koneksi", detail: "Gagal menghubungi server pembayaran. Periksa koneksi internet Anda.", tone: "warning" });
+    }
+  };
+
+  const currentPlanObj = SUBSCRIPTION_PLANS.find((p) => p.id === selectedPlan) || SUBSCRIPTION_PLANS[0];
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-[28px] font-extrabold leading-tight tracking-tight">
+            Langganan
+          </h1>
+          <p className="text-[14px] mt-1" style={{ color: "var(--text-muted)" }}>
+            Status paket Kosly, perpanjangan otomatis via Midtrans Sandbox/Production, dan riwayat pembayaran
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setSnapModalOpen(true)}
+          className="kosly-btn-primary w-full sm:w-auto"
+        >
+          <WalletIcon className="w-4 h-4" />
+          <span>Perpanjang Langganan Rp{currentPlanObj.price.toLocaleString("id-ID")}</span>
+        </button>
+      </div>
+
+      <AccountStatusBanner />
+
+      {/* Current Plan Card */}
+      <section className="kosly-surface p-6 sm:p-8 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 pb-6 border-b" style={{ borderColor: "var(--border-color)" }}>
+          <div>
+            <span className="text-[13px] font-semibold" style={{ color: "var(--text-muted)" }}>
+              Paket langganan aktif saat ini
+            </span>
+            <div className="flex items-center gap-3 mt-2 flex-wrap">
+              <h2 className="text-[24px] sm:text-[28px] font-extrabold">
+                {account.planName || ctxAccount.planName || (account.planStatus === "trial" ? `Trial ${account.trialDays ?? ctxAccount.trialDays ?? 14} Hari` : "Paket Kosly Pro")}
+              </h2>
+              {renderPlanBadge(account.planStatus)}
+            </div>
+          </div>
+
+          <div className="text-left sm:text-right">
+            <div className="flex items-center sm:justify-end gap-2.5 flex-wrap">
+              <span className="text-[16px] line-through font-semibold tabular-nums" style={{ color: "var(--text-muted)" }}>
+                Rp99.000
+              </span>
+              <span className="text-[28px] font-extrabold tabular-nums" style={{ color: "var(--brand-primary)" }}>
+                Rp79.000
+              </span>
+              <span
+                className="px-2.5 py-1 rounded-[8px] text-[12px] font-extrabold tabular-nums"
+                style={{
+                  backgroundColor: "var(--brand-soft)",
+                  color: "var(--brand-secondary)",
+                }}
+              >
+                Hemat Rp20.000 / bln
+              </span>
+            </div>
+            <p className="text-[13px] mt-1" style={{ color: "var(--text-muted)" }}>
+              Langganan bulanan tanpa kontrak jangka panjang
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="kosly-card p-4 space-y-1.5 tabular-nums">
+            <span className="text-[13px]" style={{ color: "var(--text-muted)" }}>
+              {account.planStatus === "trial"
+                ? "Masa trial berakhir"
+                : "Masa berlaku hingga"}
+            </span>
+            <p className="text-[16px] font-bold" suppressHydrationWarning>
+              {formatFullDateID(
+                account.planStatus === "trial"
+                  ? account.trialEndsAt
+                  : account.subscriptionEndsAt
+              )}
+            </p>
+          </div>
+
+          <div className="kosly-card p-4 space-y-1.5 tabular-nums">
+            <span className="text-[13px]" style={{ color: "var(--text-muted)" }}>
+              Kapasitas akun kos
+            </span>
+            <p className="text-[16px] font-bold">
+              1 Properti · Maksimal 40 kamar
+            </p>
+          </div>
+
+          <div className="kosly-card p-4 space-y-1.5 tabular-nums">
+            <span className="text-[13px]" style={{ color: "var(--text-muted)" }}>
+              Gateway Pembayaran
+            </span>
+            <p className="text-[16px] font-bold">
+              Midtrans Snap (QRIS, VA Bank, E-Wallet)
+            </p>
+          </div>
+        </div>
+
+        {/* Included Plan Benefits */}
+        <div className="space-y-3 pt-2">
+          <h3 className="text-[15px] font-bold">Fasilitas & Fitur Termasuk:</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {[
+              "Manajemen kamar & penghuni kos",
+              "Tagihan bulanan & kwitansi digital",
+              "WhatsApp Gateway & pengingat otomatis",
+              "Laporan keuangan & rekap laba rugi",
+              "Ekspor data ke Excel & cetak PDF",
+              "Multi-user (pemilik & penjaga)",
+            ].map((benefit, idx) => (
+              <div key={idx} className="flex items-center gap-2.5 text-[14px]">
+                <span style={{ color: "var(--brand-secondary)" }}>
+                  <CheckCircleIcon className="w-4 h-4 shrink-0" />
+                </span>
+                <span>{benefit}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="pt-4 border-t flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4" style={{ borderColor: "var(--border-color)" }}>
+          <p className="text-[13px]" style={{ color: "var(--text-muted)" }}>
+            Perpanjangan sebelum masa aktif habis akan otomatis mengakumulasi tanggal berakhir sebelumnya.
+          </p>
+          <button
+            type="button"
+            onClick={() => setSnapModalOpen(true)}
+            className="kosly-btn-primary shrink-0"
+          >
+            <WalletIcon className="w-4 h-4" />
+            <span>Perpanjang Langganan Sekarang</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Subscription Payment History */}
+      <section className="kosly-card p-5 space-y-4">
+        <h2 className="text-[20px] font-bold">Riwayat Pembayaran Langganan</h2>
+
+        {subscriptionPayments.length === 0 ? (
+          <p className="text-[14px] py-4 text-center" style={{ color: "var(--text-muted)" }}>
+            Belum ada riwayat pembayaran langganan.
+          </p>
+        ) : (
+          <>
+            <div className="hidden sm:block overflow-x-auto kosly-surface">
+              <table className="w-full text-left border-collapse tabular-nums">
+                <thead>
+                  <tr
+                    className="border-b text-[13px]"
+                    style={{
+                      borderColor: "var(--border-color)",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    <th className="py-3 px-4 font-semibold">Nomor Transaksi</th>
+                    <th className="py-3 px-4 font-semibold">Tanggal</th>
+                    <th className="py-3 px-4 font-semibold">Metode</th>
+                    <th className="py-3 px-4 font-semibold">Durasi</th>
+                    <th className="py-3 px-4 font-semibold text-right">Nominal</th>
+                    <th className="py-3 px-4 font-semibold">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {subscriptionPayments.map((sp) => {
+                    const statusLower = (sp.status || "").toLowerCase();
+                    const isSuccess = ["success", "paid", "settlement", "capture", "berhasil"].includes(statusLower);
+                    const isPending = statusLower === "pending";
+                    return (
+                      <tr
+                        key={sp.id}
+                        className="border-b last:border-b-0"
+                        style={{ borderColor: "var(--border-color)" }}
+                      >
+                        <td className="py-3 px-4 font-semibold">{sp.midtransOrderId}</td>
+                        <td className="py-3 px-4">{formatDateID(sp.dibayarPada)}</td>
+                        <td className="py-3 px-4">{sp.metode}</td>
+                        <td className="py-3 px-4">{sp.periodeDitambah}</td>
+                        <td className="py-3 px-4 text-right font-bold">
+                          {formatRupiah(sp.nominal)}
+                        </td>
+                        <td className="py-3 px-4">
+                          {isSuccess ? (
+                            <StatusBadge variant="lunas" label="Berhasil" />
+                          ) : isPending ? (
+                            <StatusBadge variant="jatuh_tempo" label="Pending" />
+                          ) : (
+                            <StatusBadge variant="terlambat" label="Gagal" />
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="sm:hidden space-y-2.5">
+              {subscriptionPayments.map((sp) => {
+                const statusLower = (sp.status || "").toLowerCase();
+                const isSuccess = ["success", "paid", "settlement", "capture", "berhasil"].includes(statusLower);
+                const isPending = statusLower === "pending";
+                return (
+                  <div key={sp.id} className="kosly-surface p-4 space-y-1.5 tabular-nums">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[14px] font-bold">{sp.midtransOrderId}</span>
+                      {isSuccess ? (
+                        <StatusBadge variant="lunas" label="Berhasil" />
+                      ) : isPending ? (
+                        <StatusBadge variant="jatuh_tempo" label="Pending" />
+                      ) : (
+                        <StatusBadge variant="terlambat" label="Gagal" />
+                      )}
+                    </div>
+                    <p className="text-[13px]" style={{ color: "var(--text-muted)" }}>
+                      {formatDateID(sp.dibayarPada)} · {sp.metode} · {sp.periodeDitambah}
+                    </p>
+                    <p className="text-[16px] font-extrabold">{formatRupiah(sp.nominal)}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </section>
+
+      {snapModalOpen && (
+        <MidtransRenewalModal
+          selectedPlan={selectedPlan}
+          setSelectedPlan={setSelectedPlan}
+          onConfirm={(method) => handleCheckout(method)}
+          onClose={() => setSnapModalOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+function MidtransRenewalModal({
+  selectedPlan,
+  setSelectedPlan,
+  onConfirm,
+  onClose,
+}: {
+  selectedPlan: string;
+  setSelectedPlan: (plan: string) => void;
+  onConfirm: (method: string) => void;
+  onClose: () => void;
+}) {
+  const [selectedChannel, setSelectedChannel] = useState(PAYMENT_CHANNELS[0].id);
+
+  const currentPlan = SUBSCRIPTION_PLANS.find((p) => p.id === selectedPlan) || SUBSCRIPTION_PLANS[0];
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      style={{ backgroundColor: "rgba(4, 52, 44, 0.45)" }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="midtrans-title"
+    >
+      <div className="kosly-surface w-full sm:max-w-lg rounded-t-[16px] sm:rounded-[12px] max-h-[92vh] overflow-y-auto p-6 space-y-4">
+        <div className="flex items-start justify-between gap-4 pb-4 border-b" style={{ borderColor: "var(--border-color)" }}>
+          <div>
+            <h2 id="midtrans-title" className="text-[20px] font-bold">
+              Pembayaran Langganan (Midtrans Snap)
+            </h2>
+            <p className="text-[13px] mt-1" style={{ color: "var(--text-muted)" }}>
+              Pilih durasi paket dan metode pembayaran yang Anda inginkan
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-[10px] border cursor-pointer"
+            style={{ borderColor: "var(--border-color)", color: "var(--text-muted)" }}
+            aria-label="Tutup jendela"
+          >
+            <XIcon className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Plan Selection */}
+        <div className="space-y-2">
+          <label className="text-[14px] font-semibold">Pilih Paket Langganan:</label>
+          <div className="grid grid-cols-1 gap-2">
+            {SUBSCRIPTION_PLANS.map((plan) => (
+              <div
+                key={plan.id}
+                onClick={() => setSelectedPlan(plan.id)}
+                className="kosly-card p-3.5 flex items-center justify-between cursor-pointer"
+                style={{
+                  borderColor:
+                    selectedPlan === plan.id
+                      ? "var(--brand-primary)"
+                      : "var(--border-color)",
+                  backgroundColor:
+                    selectedPlan === plan.id
+                      ? "var(--brand-soft)"
+                      : "var(--bg-surface)",
+                }}
+              >
+                <div>
+                  <p className="text-[14px] font-bold">{plan.name}</p>
+                  <span className="text-[12px]" style={{ color: "var(--brand-secondary)" }}>
+                    {plan.savings}
+                  </span>
+                </div>
+                <div className="text-right tabular-nums">
+                  <span className="text-[13px] line-through mr-2" style={{ color: "var(--text-muted)" }}>
+                    Rp{plan.original.toLocaleString("id-ID")}
+                  </span>
+                  <span className="text-[16px] font-extrabold" style={{ color: "var(--brand-primary)" }}>
+                    Rp{plan.price.toLocaleString("id-ID")}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Payment Channel */}
+        <div className="space-y-3 pt-2">
+          <label className="text-[14px] font-semibold">Metode Pembayaran:</label>
+          <div className="space-y-2.5">
+            {PAYMENT_CHANNELS.map((ch) => (
+              <label
+                key={ch.id}
+                className="kosly-card min-h-[52px] px-4 py-3 flex items-center gap-3.5 cursor-pointer transition-all active:scale-[0.98]"
+                style={{
+                  borderColor:
+                    selectedChannel === ch.id
+                      ? "var(--brand-primary)"
+                      : "var(--border-color)",
+                  backgroundColor:
+                    selectedChannel === ch.id
+                      ? "var(--brand-soft)"
+                      : "var(--bg-surface)",
+                  borderWidth: selectedChannel === ch.id ? "2px" : "1px",
+                }}
+              >
+                <div className="relative flex items-center justify-center w-5 h-5">
+                  <input
+                    type="radio"
+                    name="midtransChannel"
+                    checked={selectedChannel === ch.id}
+                    onChange={() => setSelectedChannel(ch.id)}
+                    className="sr-only"
+                  />
+                  <div className={`w-5 h-5 rounded-full border-2 transition-colors ${selectedChannel === ch.id ? 'border-[var(--brand-primary)]' : 'border-slate-300 dark:border-slate-600'}`}>
+                    {selectedChannel === ch.id && (
+                      <div className="absolute inset-0 m-auto w-2.5 h-2.5 rounded-full bg-[var(--brand-primary)]" />
+                    )}
+                  </div>
+                </div>
+                <span className={`text-[14px] font-bold ${selectedChannel === ch.id ? 'text-[var(--brand-primary)]' : 'text-[var(--text-primary)]'}`}>
+                  {ch.label}
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="pt-3 border-t flex items-center justify-between gap-3" style={{ borderColor: "var(--border-color)" }}>
+          <div>
+            <span className="text-[12px]" style={{ color: "var(--text-muted)" }}>
+              Total Pembayaran ({currentPlan.duration})
+            </span>
+            <p className="text-[20px] font-extrabold tabular-nums">
+              Rp{currentPlan.price.toLocaleString("id-ID")}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="kosly-btn-outline"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => onConfirm(selectedChannel)}
+              className="kosly-btn-primary"
+            >
+              Bayar Rp{currentPlan.price.toLocaleString("id-ID")}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

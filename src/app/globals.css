@@ -1,0 +1,348 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-page: #ffffff;
+  --bg-subtle: #f7faf9;
+  --bg-card: #f1f7f5;
+  --bg-surface: #ffffff;
+  --bg-hover: #e5f0ec;
+
+  --text-primary: #04342c;
+  --text-muted: #486860;
+
+  --border-color: #d3e3dd;
+  --border-strong: #9bbcb1;
+
+  --brand-primary: #0f6e56;
+  --brand-primary-hover: #0b5643;
+  --brand-secondary: #1d9e75;
+  --brand-soft: rgba(29, 158, 117, 0.11);
+  --brand-accent: #faeeda;
+  --brand-accent-text: #633806;
+
+  /* Status semantic tokens (light) */
+  --status-lunas-bg: #eaf3de;
+  --status-lunas-text: #27500a;
+  --status-lunas-border: #c5dfaa;
+
+  --status-jatuh-tempo-bg: #faeeda;
+  --status-jatuh-tempo-text: #633806;
+  --status-jatuh-tempo-border: #e8ce9c;
+
+  --status-terlambat-bg: #fcebeb;
+  --status-terlambat-text: #791f1f;
+  --status-terlambat-border: #f0c2c2;
+
+  --status-kosong-bg: #f1efe8;
+  --status-kosong-text: #444441;
+  --status-kosong-border: #d7d3c7;
+
+  --status-perawatan-bg: #e6f1fb;
+  --status-perawatan-text: #0c447c;
+  --status-perawatan-border: #bcd8f3;
+}
+
+html.dark {
+  --bg-page: #0c1815;
+  --bg-subtle: #0f1e1a;
+  --bg-card: #13261f;
+  --bg-surface: #0f201a;
+  --bg-hover: #19332a;
+
+  --text-primary: #e1f5ee;
+  --text-muted: #9db8b0;
+
+  --border-color: #23403a;
+  --border-strong: #356057;
+
+  --brand-primary: #0f6e56;
+  --brand-primary-hover: #15876a;
+  --brand-secondary: #1d9e75;
+  --brand-soft: rgba(29, 158, 117, 0.18);
+  --brand-accent: #2c2314;
+  --brand-accent-text: #f5c478;
+
+  /* Status semantic tokens (dark) */
+  --status-lunas-bg: #163322;
+  --status-lunas-text: #8be0a4;
+  --status-lunas-border: #275738;
+
+  --status-jatuh-tempo-bg: #332512;
+  --status-jatuh-tempo-text: #f5c478;
+  --status-jatuh-tempo-border: #543d1e;
+
+  --status-terlambat-bg: #38181a;
+  --status-terlambat-text: #f59b9b;
+  --status-terlambat-border: #5e282b;
+
+  --status-kosong-bg: #212624;
+  --status-kosong-text: #b8beb9;
+  --status-kosong-border: #353b38;
+
+  --status-perawatan-bg: #13293d;
+  --status-perawatan-text: #89c2fa;
+  --status-perawatan-border: #234566;
+}
+
+@theme inline {
+  --font-sans: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+}
+
+body {
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  font-family: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Layered inside @layer components so Tailwind spacing/padding utilities always win */
+@layer components {
+  .kosly-card {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+  }
+
+  .kosly-surface {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+  }
+
+  .kosly-interactive-surface {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+  }
+
+  .kosly-interactive-surface:hover {
+    border-color: var(--border-strong);
+    background-color: var(--bg-subtle);
+  }
+
+  .kosly-icon-badge {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--brand-soft);
+    color: var(--brand-primary);
+    border: 1px solid var(--border-color);
+    flex-shrink: 0;
+  }
+
+  .kosly-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: 10px;
+    background-color: var(--brand-primary);
+    color: #ffffff;
+    font-size: 15px;
+    font-weight: 600;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background-color 0.15s ease, opacity 0.15s ease;
+  }
+
+  .kosly-btn-primary:hover:not(:disabled) {
+    background-color: var(--brand-primary-hover);
+  }
+
+  .kosly-btn-primary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .kosly-btn-outline {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: 10px;
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: 14px;
+    font-weight: 600;
+    border: 1px solid var(--border-color);
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  }
+
+  .kosly-btn-outline:hover:not(:disabled) {
+    background-color: var(--bg-hover);
+    border-color: var(--border-strong);
+  }
+
+  .kosly-btn-outline:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .kosly-btn-outline-sm {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 38px;
+    padding: 0 12px;
+    border-radius: 10px;
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+    border: 1px solid var(--border-color);
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  }
+
+  .kosly-btn-outline-sm:hover:not(:disabled) {
+    background-color: var(--bg-hover);
+    border-color: var(--border-strong);
+  }
+
+  .kosly-btn-outline-sm:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .kosly-input {
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.15s ease;
+  }
+
+  .kosly-input:focus {
+    border-color: var(--brand-secondary);
+  }
+
+  .kosly-input:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .kosly-search-box {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    height: 44px;
+    padding: 0 12px;
+    border-radius: 10px;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    transition: border-color 0.15s ease;
+  }
+
+  .kosly-search-box:focus-within {
+    border-color: var(--brand-secondary);
+  }
+}
+
+html.dark .kosly-icon-badge {
+  color: var(--brand-secondary);
+}
+
+@keyframes kosly-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.kosly-toast-enter {
+  animation: kosly-toast-in 0.18s ease-out;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 8mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 11px !important;
+    line-height: 1.25 !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .print-receipt-container,
+  .print-receipt-container *,
+  .print-rekap-container,
+  .print-rekap-container * {
+    visibility: visible !important;
+  }
+
+  .print-receipt-container,
+  .print-rekap-container {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 2mm !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    border: none !important;
+    display: block !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+  }
+
+  table, tr, td, th {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .no-print,
+  aside,
+  header,
+  nav {
+    display: none !important;
+  }
+}

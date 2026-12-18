@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "ui-ux-audit": {
+      "source": "imYChaudhary22/ui-ux-audit",
+      "sourceType": "github",
+      "skillPath": "skills/ui-ux-audit/SKILL.md",
+      "computedHash": "7ab45c5cc9f8159a50bc6de8fff119f7f0e88de6dd7cf1500894791f50bde79e"
+    }
+  }
+}

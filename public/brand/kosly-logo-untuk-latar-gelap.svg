@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 56" fill="none" role="img" aria-label="Logo Kosly untuk latar gelap">
+  <!-- Safe space on all sides -->
+  <path
+    d="M28 8L10 22.3C9 23.1 8.5 24.3 8.5 25.6V43C8.5 45.2 10.3 47 12.5 47H43.5C45.7 47 47.5 45.2 47.5 43V25.6C47.5 24.3 47 23.1 46 22.3L28 8Z"
+    fill="#1D9E75"
+  />
+  <path
+    d="M20.5 22.5V39.5M20.5 31.8L33 22.5M26.2 27.6L35 39.5"
+    stroke="#0C1815"
+    stroke-width="4"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <text
+    x="59"
+    y="39"
+    font-family="'Plus Jakarta Sans', system-ui, -apple-system, sans-serif"
+    font-size="30"
+    font-weight="800"
+    letter-spacing="-0.8"
+  >
+    <tspan fill="#E1F5EE">kos</tspan><tspan fill="#1D9E75">ly</tspan>
+  </text>
+</svg>
