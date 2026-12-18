@@ -138,28 +138,68 @@ export default function DaftarPage() {
         return;
       }
 
-      const otpRes = await authClient.emailOtp.sendVerificationOtp({
-        email,
-        type: "email-verification",
-      });
-      if (otpRes.error) {
+      setStep("otp");
+      router.replace(`/daftar?step=otp&email=${encodeURIComponent(email.trim())}`);
+      try {
+        const otpRes = await authClient.emailOtp.sendVerificationOtp({
+          email,
+          type: "email-verification",
+        });
+        if (otpRes.error) {
+          showToast({
+            title: "Gagal mengirim OTP",
+            detail: getIndonesianAuthError(otpRes.error, "Gagal mengirim kode verifikasi email."),
+            tone: "warning",
+          });
+        } else {
+          showToast({
+            title: "Kode OTP Terkirim",
+            detail: `Periksa kotak masuk email ${email} untuk verifikasi pendaftaran.`,
+            tone: "info",
+          });
+        }
+      } catch (err: any) {
         showToast({
           title: "Gagal mengirim OTP",
-          detail: getIndonesianAuthError(otpRes.error, "Gagal mengirim kode verifikasi email."),
+          detail: getIndonesianAuthError(err, "Terjadi kesalahan koneksi saat mengirim kode verifikasi email."),
           tone: "warning",
         });
-      } else {
-        showToast({
-          title: "Kode OTP Terkirim",
-          detail: `Periksa kotak masuk email ${email} untuk verifikasi pendaftaran.`,
-          tone: "info",
-        });
-        setStep("otp");
       }
     } catch (err: any) {
       showToast({
         title: "Gagal mendaftar",
         detail: getIndonesianAuthError(err, "Terjadi kesalahan koneksi."),
+        tone: "warning",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    setLoading(true);
+    try {
+      const { error } = await authClient.emailOtp.sendVerificationOtp({
+        email,
+        type: "email-verification",
+      });
+      if (error) {
+        showToast({
+          title: "Gagal mengirim OTP",
+          detail: getIndonesianAuthError(error, "Gagal mengirim kode verifikasi email."),
+          tone: "warning",
+        });
+        return;
+      }
+      showToast({
+        title: "Kode OTP baru dikirim",
+        detail: `Periksa email ${email}.`,
+        tone: "info",
+      });
+    } catch (err: any) {
+      showToast({
+        title: "Gagal mengirim OTP",
+        detail: getIndonesianAuthError(err, "Terjadi kesalahan koneksi saat mengirim ulang OTP."),
         tone: "warning",
       });
     } finally {
@@ -494,12 +534,13 @@ export default function DaftarPage() {
                     type="button"
                     onClick={() => {
                       dismissToast();
-                      showToast({ title: "Kode OTP baru dikirim", detail: `Periksa email ${email}.`, tone: "info" });
+                      void handleResendOtp();
                     }}
+                    disabled={loading}
                     className="font-semibold underline cursor-pointer bg-transparent border-0"
                     style={{ color: "var(--brand-secondary)" }}
                   >
-                    Kirim ulang OTP
+                    {loading ? "Mengirim..." : "Kirim ulang OTP"}
                   </button>
                 </p>
               </div>

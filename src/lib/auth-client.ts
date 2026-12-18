@@ -7,9 +7,16 @@ export const authClient = createAuthClient({
 });
 export const { signIn, signUp, useSession, signOut } = authClient;
 
+function isAuthPage() {
+  return (
+    window.location.pathname === "/masuk" ||
+    window.location.pathname === "/daftar"
+  );
+}
+
 export function handleSessionExpired() {
   if (typeof window === "undefined") return;
-  if (window.location.pathname.startsWith("/masuk")) return;
+  if (isAuthPage()) return;
   try {
     localStorage.clear();
   } catch {}
@@ -18,6 +25,7 @@ export function handleSessionExpired() {
 
 export async function checkSessionAndRedirectIfExpired() {
   if (typeof window === "undefined") return;
+  if (isAuthPage()) return;
   try {
     const { data, error } = await authClient.getSession();
     if (error || !data) {
@@ -47,7 +55,7 @@ if (typeof window !== "undefined") {
 
   let lastCheckTime = Date.now();
   const handleVisibilityOrFocus = () => {
-    if (document.visibilityState === "visible") {
+    if (!isAuthPage() && document.visibilityState === "visible") {
       const now = Date.now();
       if (now - lastCheckTime > 30_000) {
         lastCheckTime = now;
