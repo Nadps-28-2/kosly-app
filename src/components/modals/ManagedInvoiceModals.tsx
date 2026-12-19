@@ -16,14 +16,7 @@ import {
   ManagedInvoiceView,
 } from "@/types/kosly";
 import { XIcon } from "@/components/Icons";
-
-function dueDateForPeriod(period: string, dueDay: number): string {
-  const [yearText, monthText] = period.split("-");
-  const year = Number(yearText);
-  const month = Number(monthText);
-  const lastDay = new Date(year, month, 0).getDate();
-  return `${period}-${String(Math.min(lastDay, Math.max(1, dueDay))).padStart(2, "0")}`;
-}
+import { dueDateForPeriod, getTenantDueDay } from "@/lib/due-date";
 
 export function CreateManagedInvoiceModal({
   open,
@@ -45,14 +38,18 @@ export function CreateManagedInvoiceModal({
   const [jatuhTempo, setJatuhTempo] = useState(() =>
     dueDateForPeriod(
       getCurrentWIBPeriod(),
-      activeTenants[0]?.hariJatuhTempo ?? property.tanggalJatuhTempoDefault ?? 10
+      activeTenants[0]
+        ? getTenantDueDay(activeTenants[0], property)
+        : property.tanggalJatuhTempoDefault ?? 10
     )
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const selectedTenant = activeTenants.find((t) => t.id === tenantId);
-  const dueDay = selectedTenant?.hariJatuhTempo ?? property.tanggalJatuhTempoDefault ?? 10;
+  const dueDay = selectedTenant
+    ? getTenantDueDay(selectedTenant, property)
+    : property.tanggalJatuhTempoDefault ?? 10;
   useEffect(() => {
     setJatuhTempo(dueDateForPeriod(periode, dueDay));
   }, [periode, dueDay]);
@@ -263,9 +260,9 @@ export function CreateManagedInvoiceModal({
                 className="kosly-input tabular-nums"
               />
               <p className="mt-1 text-[12px]" style={{ color: "var(--text-muted)" }}>
-                Acuan: {selectedTenant
-                  ? `tanggal jatuh tempo penghuni (${dueDay})`
-                  : `default Pengaturan (${dueDay})`}. Tanggal ini dapat diubah khusus untuk tagihan ini.
+                Acuan: {property.modeJatuhTempo === "serentak"
+                  ? `tanggal serentak Pengaturan (${dueDay})`
+                  : `tanggal penghuni / fallback data lama (${dueDay})`}. Tanggal ini dapat diubah khusus untuk tagihan ini.
               </p>
             </div>
           </div>

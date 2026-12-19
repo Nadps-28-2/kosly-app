@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { db } from "@/db";
 import { accounts, subscriptionPayments, adminSettings } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { createMidtransSnapToken } from "@/lib/midtrans";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 import { sanitizeString, isValidEnum } from "@/lib/validation";
@@ -96,15 +96,48 @@ export async function POST(request: Request) {
       acc = newAcc;
     }
 
+    const [existingPending] = await db
+      .select()
+      .from(subscriptionPayments)
+      .where(and(
+        eq(subscriptionPayments.accountId, acc.id),
+        eq(subscriptionPayments.status, "pending")
+      ))
+      .orderBy(desc(subscriptionPayments.dibayarPada))
+      .limit(1);
+    if (
+      existingPending?.snapToken &&
+      existingPending.expiresAt &&
+      existingPending.expiresAt.getTime() > Date.now()
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "PENDING_PAYMENT_EXISTS",
+          error: "Selesaikan atau lanjutkan transaksi yang masih berlaku sebelum membuat transaksi baru.",
+          pendingPayment: {
+            orderId: existingPending.midtransOrderId,
+            token: existingPending.snapToken,
+            expiresAt: existingPending.expiresAt,
+            nominal: Number(existingPending.nominal),
+            periodeDitambah: existingPending.periodeDitambah,
+          },
+        },
+        { status: 409 }
+      );
+    }
+
     const orderId = `KOSLY-${new Date()
       .toISOString()
       .slice(0, 10)
       .replace(/-/g, "")}-${Math.floor(Math.random() * 9000 + 1000)}`;
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
     // Call Midtrans Snap API first. If it fails (e.g. Unauthorized), it will throw and no payment record is created.
     const snapResult = await createMidtransSnapToken({
       orderId,
       grossAmount: nominal,
+      expiresAt,
       customer: {
         namaPemilik: acc.namaPemilik,
         email: acc.email,
@@ -129,6 +162,8 @@ export async function POST(request: Request) {
         status: "pending",
         metode,
         nominal: String(nominal),
+        snapToken: snapResult.isSimulation ? null : snapResult.token,
+        expiresAt: snapResult.isSimulation ? null : expiresAt,
         dibayarPada: new Date(),
         periodeDitambah,
       })

@@ -37,6 +37,8 @@ export interface KosProperty {
   aturanDenda: LateFineRule;
   templateWa: string;
   tanggalJatuhTempoDefault?: number;
+  modeJatuhTempo?: "serentak" | "tanggal_masuk";
+  theme?: "light" | "dark";
   infoRekening?: {
     namaBank: string;
     nomorRekening: string;

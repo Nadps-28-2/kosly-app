@@ -38,8 +38,6 @@ export default function PengaturanPage() {
     showToast,
     updatePropertyInfo,
     updateOwnerProfile,
-    updateLateFineRule,
-    updateWhatsAppTemplate,
   } = useKosly();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>("kos");
@@ -150,6 +148,9 @@ export default function PengaturanPage() {
   const [tanggalJatuhTempoDefault, setTanggalJatuhTempoDefault] = useState(
     String(property.tanggalJatuhTempoDefault ?? 10)
   );
+  const [modeJatuhTempo, setModeJatuhTempo] = useState<"serentak" | "tanggal_masuk">(
+    property.modeJatuhTempo ?? "serentak"
+  );
   const [namaBank, setNamaBank] = useState(
     property.infoRekening?.namaBank ?? ""
   );
@@ -178,6 +179,26 @@ export default function PengaturanPage() {
 
   const sampleInvoice = invoiceViews[0] ?? null;
 
+  React.useEffect(() => {
+    setNamaKos(property.namaKos);
+    setAlamat(property.alamat);
+    setTanggalJatuhTempoDefault(String(property.tanggalJatuhTempoDefault ?? 10));
+    setModeJatuhTempo(property.modeJatuhTempo ?? "serentak");
+    setNamaBank(property.infoRekening?.namaBank ?? "");
+    setNomorRekening(property.infoRekening?.nomorRekening ?? "");
+    setAtasNama(property.infoRekening?.atasNama ?? "");
+    setDendaAktif(property.aturanDenda.aktif);
+    setDendaJenis(property.aturanDenda.jenis);
+    setDendaNilai(String(property.aturanDenda.nilai));
+    setDendaHari(String(property.aturanDenda.mulaiSetelahHari));
+    setTemplateWa(property.templateWa);
+  }, [property]);
+
+  React.useEffect(() => {
+    setNamaPemilik(account.namaPemilik);
+    setNoWaPemilik(account.noWa);
+  }, [account.namaPemilik, account.noWa]);
+
   const handleSaveKosAndRules = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isReadOnly) return;
@@ -186,19 +207,22 @@ export default function PengaturanPage() {
       alamat,
       Math.max(1, Math.min(31, Number(tanggalJatuhTempoDefault) || 10)),
       {
-        namaBank: namaBank.trim(),
-        nomorRekening: nomorRekening.trim(),
-        atasNama: atasNama.trim(),
+        infoRekening: {
+          namaBank: namaBank.trim(),
+          nomorRekening: nomorRekening.trim(),
+          atasNama: atasNama.trim(),
+        },
+        aturanDenda: {
+          aktif: dendaAktif,
+          jenis: dendaJenis,
+          nilai: Math.max(0, Number(dendaNilai) || 0),
+          mulaiSetelahHari: Math.max(0, Number(dendaHari) || 0),
+        },
+        templateWa: templateWa.trim(),
+        modeJatuhTempo,
       }
     );
     if (!saved) return;
-    updateLateFineRule({
-      aktif: dendaAktif,
-      jenis: dendaJenis,
-      nilai: Math.max(0, Number(dendaNilai) || 0),
-      mulaiSetelahHari: Math.max(0, Number(dendaHari) || 0),
-    });
-    updateWhatsAppTemplate(templateWa.trim() || property.templateWa);
     showToast({ title: "Pengaturan kos diperbarui", detail: "Perubahan informasi kos dan aturan denda berhasil disimpan.", tone: "success" });
   };
 
@@ -218,23 +242,7 @@ export default function PengaturanPage() {
     setProfileErrors(errors);
     if (Object.keys(errors).length > 0) return;
 
-    updateOwnerProfile(namaPemilik.trim(), noWaPemilik.trim());
-    try {
-      const res = await fetch("/api/account/profile", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ namaPemilik: namaPemilik.trim(), noWa: noWaPemilik.trim() }),
-      });
-      const json = await res.json();
-      if (res.ok && json.success) {
-        showToast({ title: "Profil berhasil disimpan", detail: "Nama pemilik dan WhatsApp tersimpan ke database.", tone: "success" });
-      } else {
-        showToast({ title: "Gagal menyimpan profil", detail: json.error || "Terjadi kesalahan.", tone: "warning" });
-      }
-    } catch (err: any) {
-      console.error("Save profile error:", err);
-      showToast({ title: "Gagal menyimpan profil", detail: "Koneksi gagal.", tone: "warning" });
-    }
+    await updateOwnerProfile(namaPemilik.trim(), noWaPemilik.trim());
   };
 
   // Expanded tickets for accordion
@@ -333,21 +341,41 @@ export default function PengaturanPage() {
                 />
               </div>
               <div className="sm:col-span-2">
-                <label htmlFor="set-jatuh-tempo" className="block text-[14px] font-semibold mb-1.5">
-                  Tanggal Jatuh Tempo Tagihan (Default bulanan, 1–31)
+                <label htmlFor="set-due-mode" className="block text-[14px] font-semibold mb-1.5">
+                  Mode jatuh tempo tagihan
                 </label>
-                <input
-                  id="set-jatuh-tempo"
-                  type="number"
-                  min={1}
-                  max={31}
-                  value={tanggalJatuhTempoDefault}
+                <select
+                  id="set-due-mode"
+                  value={modeJatuhTempo}
                   disabled={isReadOnly}
-                  onChange={(e) => setTanggalJatuhTempoDefault(e.target.value)}
-                  required
-                  className="kosly-input sm:w-1/2 tabular-nums"
-                />
+                  onChange={(e) => setModeJatuhTempo(e.target.value as "serentak" | "tanggal_masuk")}
+                  className="kosly-input sm:w-1/2"
+                >
+                  <option value="serentak">Serentak untuk semua penghuni</option>
+                  <option value="tanggal_masuk">Sesuai tanggal masuk penghuni</option>
+                </select>
+                <p className="mt-1 text-[12px]" style={{ color: "var(--text-muted)" }}>
+                  Tagihan yang sudah dibuat tidak berubah. Tanggal jatuh tempo lama per penghuni hanya dipertahankan sebagai fallback data, bukan mengubah tanggal tagihan yang tersimpan.
+                </p>
               </div>
+              {modeJatuhTempo === "serentak" && (
+                <div className="sm:col-span-2">
+                  <label htmlFor="set-jatuh-tempo" className="block text-[14px] font-semibold mb-1.5">
+                    Tanggal jatuh tempo serentak (1–31)
+                  </label>
+                  <input
+                    id="set-jatuh-tempo"
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={tanggalJatuhTempoDefault}
+                    disabled={isReadOnly}
+                    onChange={(e) => setTanggalJatuhTempoDefault(e.target.value)}
+                    required
+                    className="kosly-input sm:w-1/2 tabular-nums"
+                  />
+                </div>
+              )}
             </div>
           </section>
 

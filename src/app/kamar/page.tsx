@@ -12,6 +12,7 @@ import { AccountStatusBanner } from "@/components/AccountStatusBanner";
 import { StatusBadge } from "@/components/StatusBadge";
 import { SearchInput } from "@/components/SearchInput";
 import { deriveRoomStatuses } from "@/lib/room-status";
+import { getMoveInDueDay, getTenantDueDay } from "@/lib/due-date";
 import {
   AlertTriangleIcon,
   DoorIcon,
@@ -479,7 +480,7 @@ export default function KamarPenghuniPage() {
                             <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
                               {occupant.nama}
                             </span>{" "}
-                            · Jatuh tempo tgl {occupant.hariJatuhTempo}
+                            · Jatuh tempo tgl {getTenantDueDay(occupant, property)}
                           </p>
                         ) : (
                           <p className="text-[13px]" style={{ color: "var(--text-muted)" }}>
@@ -614,7 +615,7 @@ export default function KamarPenghuniPage() {
                               {formatDateID(tenant.tglMasuk)}
                             </td>
                             <td className="py-3.5 px-4 align-top text-[14px]">
-                              Setiap tanggal {tenant.hariJatuhTempo}
+                              Setiap tanggal {getTenantDueDay(tenant, property)}
                             </td>
                             <td className="py-3.5 px-4 align-top">
                               {isOut ? (
@@ -686,7 +687,7 @@ export default function KamarPenghuniPage() {
                         </div>
                         <div className="text-[13px] tabular-nums space-y-1 py-2 border-y" style={{ borderColor: "var(--border-color)", color: "var(--text-muted)" }}>
                           <p className="flex justify-between"><span>Tanggal Masuk:</span> <span className="font-semibold text-slate-900 dark:text-white">{formatDateID(tenant.tglMasuk)}</span></p>
-                          <p className="flex justify-between"><span>Jatuh Tempo:</span> <span className="font-semibold text-slate-900 dark:text-white">Setiap tanggal {tenant.hariJatuhTempo}</span></p>
+                          <p className="flex justify-between"><span>Jatuh Tempo:</span> <span className="font-semibold text-slate-900 dark:text-white">Setiap tanggal {getTenantDueDay(tenant, property)}</span></p>
                           {isOut && tenant.tglKeluar && (
                             <p className="flex justify-between"><span>Tanggal Keluar:</span> <span className="font-semibold text-slate-900 dark:text-white">{formatDateID(tenant.tglKeluar)}</span></p>
                           )}
@@ -751,6 +752,7 @@ export default function KamarPenghuniPage() {
           emptyRooms={emptyRooms}
           defaultRoomId={preselectedRoomId}
           defaultDueDay={property.tanggalJatuhTempoDefault ?? 10}
+          dueMode={property.modeJatuhTempo ?? "serentak"}
           roomMap={roomMap}
           onAdd={addTenant}
           onUpdate={updateTenant}
@@ -1044,6 +1046,7 @@ function TenantFormModal({
   emptyRooms,
   defaultRoomId,
   defaultDueDay,
+  dueMode,
   roomMap,
   onAdd,
   onUpdate,
@@ -1055,6 +1058,7 @@ function TenantFormModal({
   emptyRooms: RoomRecord[];
   defaultRoomId: string;
   defaultDueDay: number;
+  dueMode: "serentak" | "tanggal_masuk";
   roomMap: Map<string, RoomRecord>;
   onAdd: (payload: {
     roomId: string;
@@ -1086,9 +1090,6 @@ function TenantFormModal({
   const [tglMasuk, setTglMasuk] = useState(() =>
     tenant?.tglMasuk ?? new Date().toISOString().split("T")[0]
   );
-  const [hariJatuhTempo, setHariJatuhTempo] = useState(
-    String(tenant?.hariJatuhTempo ?? defaultDueDay)
-  );
   const [catatan, setCatatan] = useState(tenant?.catatan ?? "");
   const [buatTagihanAwal, setBuatTagihanAwal] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1111,11 +1112,10 @@ function TenantFormModal({
       return;
     }
 
-    const parsedDue = Number(hariJatuhTempo);
-    if (!Number.isInteger(parsedDue) || parsedDue < 1 || parsedDue > 31) {
-      setError("Tanggal jatuh tempo harus di antara tanggal 1 sampai 31.");
-      return;
-    }
+    const parsedDue = getMoveInDueDay(tglMasuk, {
+      modeJatuhTempo: dueMode,
+      tanggalJatuhTempoDefault: defaultDueDay,
+    });
 
     if (mode === "add") {
       setSaving(true);
@@ -1314,24 +1314,18 @@ function TenantFormModal({
             </div>
           )}
 
-          <div>
-            <label htmlFor="tenant-due" className="block text-[14px] font-semibold mb-1.5">
-              Jatuh tempo bulanan (tanggal 1–31)
-            </label>
-            <input
-              id="tenant-due"
-              type="number"
-              min={1}
-              max={31}
-              value={hariJatuhTempo}
-              onChange={(e) => setHariJatuhTempo(e.target.value)}
-              required
-              className="kosly-input tabular-nums"
-            />
-            <p className="mt-1 text-[12px]" style={{ color: "var(--text-muted)" }}>
-              {tenant
-                ? `Acuan dari tanggal jatuh tempo penghuni ini (${tenant.hariJatuhTempo}); perubahan berlaku untuk tagihan berikutnya.`
-                : `Acuan awal dari Pengaturan (tanggal ${defaultDueDay}); Anda dapat mengubahnya khusus untuk penghuni ini.`}
+          <div className="kosly-card p-3 text-[13px]">
+            <p className="font-semibold">
+              Jatuh tempo berikutnya: setiap tanggal {tenant && dueMode === "tanggal_masuk"
+                ? getTenantDueDay(tenant, { modeJatuhTempo: dueMode, tanggalJatuhTempoDefault: defaultDueDay })
+                : getMoveInDueDay(tglMasuk, { modeJatuhTempo: dueMode, tanggalJatuhTempoDefault: defaultDueDay })}
+            </p>
+            <p className="mt-1" style={{ color: "var(--text-muted)" }}>
+              {dueMode === "serentak"
+                ? `Mengikuti tanggal serentak dari Pengaturan (${defaultDueDay}).`
+                : tenant
+                  ? "Penghuni lama memakai tanggal tersimpan sebagai fallback. Setelah data disimpan, jadwal mengikuti tanggal masuk. Tagihan yang sudah terbit tidak berubah."
+                  : "Mengikuti tanggal masuk penghuni; penghuni lama memakai tanggal tersimpan sebagai fallback sampai datanya disimpan."}
             </p>
           </div>
           <div>

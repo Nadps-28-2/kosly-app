@@ -8,6 +8,7 @@ if (dns && typeof dns.setDefaultResultOrder === "function") {
 export interface MidtransSnapOptions {
   orderId: string;
   grossAmount: number;
+  expiresAt?: Date;
   customer: {
     namaPemilik: string;
     email: string;
@@ -21,8 +22,23 @@ export interface MidtransSnapOptions {
   }[];
 }
 
+function formatMidtransWibTimestamp(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const part = (type: string) => parts.find((value) => value.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}:${part("second")} +0700`;
+}
+
 export async function createMidtransSnapToken(options: MidtransSnapOptions) {
-  const { orderId, grossAmount, customer, itemDetails } = options;
+  const { orderId, grossAmount, customer, itemDetails, expiresAt } = options;
   const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim().replace(/^['"]|['"]$/g, "");
   const isProduction =
     (process.env.MIDTRANS_IS_PRODUCTION || process.env.NEXT_PUBLIC_MIDTRANS_IS_PRODUCTION || "")
@@ -86,6 +102,15 @@ export async function createMidtransSnapToken(options: MidtransSnapOptions) {
     credit_card: {
       secure: true,
     },
+    ...(expiresAt
+      ? {
+          expiry: {
+            start_time: formatMidtransWibTimestamp(new Date()),
+            unit: "hour",
+            duration: Math.max(1, Math.ceil((expiresAt.getTime() - Date.now()) / 3_600_000)),
+          },
+        }
+      : {}),
   };
 
   let response: Response;

@@ -53,6 +53,7 @@ import {
 } from "@/types/kosly";
 import { useSession, signOut as betterAuthSignOut } from "@/lib/auth-client";
 import { deriveRoomStatuses } from "@/lib/room-status";
+import { dueDateForPeriod, getMoveInDueDay, getTenantDueDay } from "@/lib/due-date";
 
 export type ThemeMode = "light" | "dark";
 
@@ -114,15 +115,11 @@ interface ManagedInvoicePayload {
   jatuhTempo: string;
 }
 
-function dateForPeriodOnDay(period: string, day: number): string {
-  const [yearText, monthText] = period.split("-");
-  const year = Number(yearText);
-  const month = Number(monthText);
-  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
-    return "";
-  }
-  const dayInMonth = new Date(year, month, 0).getDate();
-  return `${yearText}-${monthText}-${String(Math.min(dayInMonth, Math.max(1, day))).padStart(2, "0")}`;
+interface PropertySettings {
+  infoRekening?: { namaBank: string; nomorRekening: string; atasNama: string } | null;
+  aturanDenda?: LateFineRule;
+  templateWa?: string;
+  modeJatuhTempo?: "serentak" | "tanggal_masuk";
 }
 
 type ManagedInvoiceUpdatePayload = Partial<
@@ -203,9 +200,9 @@ interface KoslyContextValue {
     namaKos: string,
     alamat: string,
     tanggalJatuhTempoDefault?: number,
-    infoRekening?: { namaBank: string; nomorRekening: string; atasNama: string } | null
+    settings?: PropertySettings
   ) => Promise<boolean>;
-  updateOwnerProfile: (namaPemilik: string, noWa: string) => void;
+  updateOwnerProfile: (namaPemilik: string, noWa: string) => Promise<boolean>;
   updateLateFineRule: (rule: LateFineRule) => void;
   renewSubscription: (metode: string) => void;
   adminExtendAccount: (accountId: string) => void;
@@ -262,6 +259,8 @@ const DEFAULT_DATA: PersistedKoslyState = {
     ...INITIAL_PROPERTY,
     namaKos: "Kos Anda",
     alamat: "",
+    modeJatuhTempo: "serentak",
+    theme: "light",
     infoRekening: {
       namaBank: "",
       nomorRekening: "",
@@ -490,7 +489,7 @@ function mergeServerRecordData(
 
 async function requestServerRecordData(
   method: "GET" | "POST" | "PATCH",
-  data?: PersistedKoslyState,
+  data?: Partial<PersistedKoslyState>,
   patch?: Record<string, unknown>
 ): Promise<{
   records: ServerRecordData;
@@ -542,10 +541,40 @@ async function applyServerRecordPatch(patch: Record<string, unknown>) {
 async function saveSnapshotToServer(
   updater: (prev: StoreSnapshot) => StoreSnapshot
 ): Promise<SaveResult> {
-  const candidate = updater(readClientSnapshot());
+  const previous = readClientSnapshot();
+  const candidate = updater(previous);
+  const delta: Partial<PersistedKoslyState> = {};
+  const recordKeys: (keyof ServerRecordData)[] = [
+    "rooms",
+    "tenants",
+    "invoices",
+    "managedInvoices",
+    "maintenanceNotes",
+  ];
+  for (const key of recordKeys) {
+    const oldById = new Map(previous.data[key].map((record) => [record.id, record]));
+    const changed = candidate.data[key].filter(
+      (record) => JSON.stringify(oldById.get(record.id)) !== JSON.stringify(record)
+    );
+    if (changed.length) {
+      (delta as Record<string, unknown>)[key] = changed;
+    }
+  }
+  if (JSON.stringify(previous.data.onboarding) !== JSON.stringify(candidate.data.onboarding)) {
+    delta.onboarding = candidate.data.onboarding;
+  }
   try {
-    const response = await requestServerRecordData("POST", candidate.data);
-    const remappedCandidate = remapServerRecordIds(candidate.data, response.idMaps);
+    const response = await requestServerRecordData("POST", delta);
+    const remappedCandidate = remapServerRecordIds(
+      {
+        rooms: delta.rooms ?? [],
+        tenants: delta.tenants ?? [],
+        invoices: delta.invoices ?? [],
+        managedInvoices: delta.managedInvoices ?? [],
+        maintenanceNotes: delta.maintenanceNotes ?? [],
+      },
+      response.idMaps
+    );
     const records = mergeServerRecordData(response.records, remappedCandidate);
     updateSnapshot((current) => ({
       ...current,
@@ -574,8 +603,14 @@ async function syncServerRecordData(): Promise<void> {
     localData.invoices.length > 0 ||
     localData.managedInvoices.length > 0 ||
     localData.maintenanceNotes.length > 0;
+  const remoteHasRecords =
+    remoteResponse.records.rooms.length > 0 ||
+    remoteResponse.records.tenants.length > 0 ||
+    remoteResponse.records.invoices.length > 0 ||
+    remoteResponse.records.managedInvoices.length > 0 ||
+    remoteResponse.records.maintenanceNotes.length > 0;
   let records = remoteResponse.records;
-  if (hasLocalRecords) {
+  if (hasLocalRecords && !remoteHasRecords) {
     const migrationResponse = await requestServerRecordData("POST", localData);
     records = mergeServerRecordData(
       migrationResponse.records,
@@ -589,7 +624,11 @@ async function syncServerRecordData(): Promise<void> {
       ...current.data,
       ...records,
       onboarding: remoteResponse.onboarding ?? current.data.onboarding,
+      property: remoteResponse.property
+        ? { ...current.data.property, ...remoteResponse.property }
+        : current.data.property,
     },
+    theme: remoteResponse.property?.theme ?? current.theme,
   }));
 }
 
@@ -663,48 +702,43 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
       }) : Promise.resolve();
 
       syncDraft.then(async () => {
-        try {
-          await syncServerRecordData();
-        } catch (err) {
-          console.error("Failed to load or migrate business records:", err);
+        const [recordResult, statusResult] = await Promise.allSettled([
+          syncServerRecordData(),
+          fetch("/api/subscription/status").then((response) => response.json()),
+        ]);
+        if (recordResult.status === "rejected") {
+          console.error("Failed to load or migrate business records:", recordResult.reason);
         }
-        return fetch("/api/subscription/status");
-      })
-        .then((res) => res.json())
-        .then((json) => {
-          if (json.success && json.account) {
-            updateSnapshot((prev) => ({
-              ...prev,
-              data: {
-                ...prev.data,
-                account: {
-                  ...prev.data.account,
-                  planStatus: json.account.planStatus,
-                  planName: json.account.planName,
-                  trialEndsAt: json.account.trialEndsAt,
-                  subscriptionEndsAt: json.account.subscriptionEndsAt,
-                  readOnlySince: json.account.readOnlySince,
-                  namaPemilik: json.account.namaPemilik || prev.data.account.namaPemilik,
-                  noWa: json.account.noWa || prev.data.account.noWa,
-                  trialDays: json.account.trialDays ?? prev.data.account.trialDays,
-                },
-                property: json.property ? {
-                  ...prev.data.property,
-                  namaKos: json.property.namaKos || prev.data.property.namaKos,
-                  alamat: json.property.alamat !== undefined ? json.property.alamat : prev.data.property.alamat,
-                  tanggalJatuhTempoDefault: json.property.tanggalJatuhTempoDefault ?? prev.data.property.tanggalJatuhTempoDefault,
-                  infoRekening: json.property.infoRekening || prev.data.property.infoRekening,
-                  aturanDenda: json.property.aturanDenda || prev.data.property.aturanDenda,
-                  templateWa: json.property.templateWa || prev.data.property.templateWa,
-                } : prev.data.property,
-                subscriptionPayments: json.payments || prev.data.subscriptionPayments,
+        if (statusResult.status === "rejected") {
+          console.error("Failed to fetch subscription status on provider mount:", statusResult.reason);
+          return;
+        }
+        const json = statusResult.value;
+        if (json.success && json.account) {
+          updateSnapshot((prev) => ({
+            ...prev,
+            data: {
+              ...prev.data,
+              account: {
+                ...prev.data.account,
+                planStatus: json.account.planStatus,
+                planName: json.account.planName,
+                trialEndsAt: json.account.trialEndsAt,
+                subscriptionEndsAt: json.account.subscriptionEndsAt,
+                readOnlySince: json.account.readOnlySince,
+                namaPemilik: json.account.namaPemilik || prev.data.account.namaPemilik,
+                noWa: json.account.noWa || prev.data.account.noWa,
+                trialDays: json.account.trialDays ?? prev.data.account.trialDays,
               },
-            }));
-          }
-        })
-        .catch((err) => {
-          console.error("Failed to fetch subscription status on provider mount:", err);
-        });
+              property: json.property
+                ? { ...prev.data.property, ...json.property }
+                : prev.data.property,
+              subscriptionPayments: json.payments || prev.data.subscriptionPayments,
+            },
+            theme: json.property?.theme ?? prev.theme,
+          }));
+        }
+      });
     }
   }, [userId]);
 
@@ -789,8 +823,9 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   }, [showToast]);
 
   const toggleTheme = useCallback(() => {
+    let nextTheme: ThemeMode = "light";
     updateSnapshot((prev) => {
-      const nextTheme = prev.theme === "light" ? "dark" : "light";
+      nextTheme = prev.theme === "light" ? "dark" : "light";
       try {
         localStorage.setItem(STORAGE_KEY_THEME, nextTheme);
         if (nextTheme === "dark") {
@@ -806,7 +841,14 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
         theme: nextTheme,
       };
     });
-  }, []);
+    applyServerRecordPatch({ property: { theme: nextTheme } }).catch((error) => {
+      showToast({
+        title: "Tema belum tersimpan ke akun",
+        detail: error instanceof Error ? error.message : "Silakan coba lagi.",
+        tone: "warning",
+      });
+    });
+  }, [showToast]);
 
   const isReadOnly = account.planStatus === "read_only";
 
@@ -971,23 +1013,22 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateWhatsAppTemplate = useCallback(
-    (template: string) => {
+    async (template: string) => {
       if (isReadOnly) return;
-      updateSnapshot((prev) => ({
-        ...prev,
-        data: {
-          ...prev.data,
-          property: {
-            ...prev.data.property,
-            templateWa: template,
-          },
-        },
-      }));
-      showToast({
-        title: "Template pesan WhatsApp disimpan",
-        detail: "Perubahan langsung diterapkan pada penagihan berikutnya.",
-        tone: "success",
-      });
+      try {
+        await applyServerRecordPatch({ property: { templateWa: template } });
+        showToast({
+          title: "Template pesan WhatsApp disimpan",
+          detail: "Perubahan langsung diterapkan pada penagihan berikutnya.",
+          tone: "success",
+        });
+      } catch (error) {
+        showToast({
+          title: "Template pesan WhatsApp gagal disimpan",
+          detail: error instanceof Error ? error.message : "Silakan coba lagi.",
+          tone: "warning",
+        });
+      }
     },
     [isReadOnly, showToast]
   );
@@ -1114,12 +1155,15 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
         nama: payload.nama.trim(),
         noWa: payload.noWa.trim(),
         tglMasuk: payload.tglMasuk,
-        hariJatuhTempo: Math.min(31, Math.max(1, payload.hariJatuhTempo)),
+        hariJatuhTempo: getMoveInDueDay(payload.tglMasuk, property),
         tglKeluar: null,
         catatan: payload.catatan?.trim() || undefined,
       };
 
-      const dueIso = dateForPeriodOnDay("2026-12", newTenant.hariJatuhTempo);
+      const dueIso = dueDateForPeriod(
+        "2026-12",
+        getTenantDueDay(newTenant, property)
+      );
       const daysUntilDue = diffCalendarDays(dueIso, REFERENCE_TODAY_WIB);
       const shouldCreateInvoice = payload.buatTagihanAwal !== false;
       const newInvoice: InvoiceRecord | null = shouldCreateInvoice
@@ -1354,7 +1398,7 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
       namaKos: string,
       alamat: string,
       tanggalJatuhTempoDefault?: number,
-      infoRekening?: { namaBank: string; nomorRekening: string; atasNama: string } | null
+      settings?: PropertySettings
     ): Promise<boolean> => {
       if (isReadOnly) return false;
       try {
@@ -1363,7 +1407,7 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
             namaKos: namaKos.trim(),
             alamat: alamat.trim(),
             tanggalJatuhTempoDefault: Math.max(1, Math.min(31, Number(tanggalJatuhTempoDefault) || 10)),
-            infoRekening: infoRekening ?? null,
+            ...settings,
           },
         });
         return true;
@@ -1380,8 +1424,8 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateOwnerProfile = useCallback(
-    async (namaPemilik: string, noWa: string) => {
-      if (isReadOnly) return;
+    async (namaPemilik: string, noWa: string): Promise<boolean> => {
+      if (isReadOnly) return false;
       try {
         const res = await fetch("/api/account/profile", {
           method: "PATCH",
@@ -1405,38 +1449,41 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
             title: "Profil pemilik diperbarui & disinkronkan ke DB",
             tone: "success",
           });
+          return true;
         } else {
           showToast({
             title: "Gagal memperbarui profil",
             detail: json.error || "Terjadi kesalahan",
             tone: "warning",
           });
+          return false;
         }
       } catch (err) {
         console.error("Update owner profile error:", err);
-        updateSnapshot((prev) => ({
-          ...prev,
-          data: {
-            ...prev.data,
-            account: {
-              ...prev.data.account,
-              namaPemilik: namaPemilik.trim() || prev.data.account.namaPemilik,
-              noWa: noWa.trim() || prev.data.account.noWa,
-            },
-          },
-        }));
         showToast({
-          title: "Profil pemilik diperbarui (lokal)",
-          tone: "success",
+          title: "Gagal menyimpan profil pemilik",
+          detail: err instanceof Error ? err.message : "Silakan coba lagi.",
+          tone: "warning",
         });
+        return false;
       }
     },
     [isReadOnly, showToast]
   );
 
   const updateLateFineRule = useCallback(
-    (rule: LateFineRule) => {
+    async (rule: LateFineRule) => {
       if (isReadOnly) return;
+      try {
+        await applyServerRecordPatch({ property: { lateFineRule: rule } });
+      } catch (error) {
+        showToast({
+          title: "Aturan denda gagal disimpan",
+          detail: error instanceof Error ? error.message : "Silakan coba lagi.",
+          tone: "warning",
+        });
+        return;
+      }
       updateSnapshot((prev) => ({
         ...prev,
         data: {
@@ -1737,7 +1784,10 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
 
           runningSeq += 1;
           createdCount += 1;
-          const jatuhTempo = dateForPeriodOnDay(periode, tenant.hariJatuhTempo);
+          const jatuhTempo = dueDateForPeriod(
+            periode,
+            getTenantDueDay(tenant, prev.data.property)
+          );
           const diff = diffCalendarDays(getWIBToday(), jatuhTempo);
           const isPastDue = diff > 0;
           const hargaSewaDasar = room.harga * multiplier;

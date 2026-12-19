@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { getAuth } from "@/lib/auth";
 import { getDb } from "@/db";
 import {
@@ -220,24 +220,25 @@ async function readSnapshot(
     .from(rooms)
     .where(eq(rooms.propertyId, propertyId));
   const roomIds = roomRows.map((room) => room.id);
-  const tenantRows = roomIds.length
-    ? await database.select().from(tenants).where(inArray(tenants.roomId, roomIds))
-    : [];
+  const [tenantRows, maintenanceRows] = await Promise.all([
+    roomIds.length
+      ? database.select().from(tenants).where(inArray(tenants.roomId, roomIds))
+      : Promise.resolve([]),
+    database.select().from(maintenanceNotes).where(eq(maintenanceNotes.propertyId, propertyId)),
+  ]);
   const tenantIds = tenantRows.map((tenant) => tenant.id);
-  const invoiceRows = tenantIds.length
-    ? await database.select().from(invoices).where(inArray(invoices.tenantId, tenantIds))
-    : [];
+  const [invoiceRows, managedRows] = await Promise.all([
+    tenantIds.length
+      ? database.select().from(invoices).where(inArray(invoices.tenantId, tenantIds))
+      : Promise.resolve([]),
+    tenantIds.length
+      ? database.select().from(managedInvoices).where(inArray(managedInvoices.tenantId, tenantIds))
+      : Promise.resolve([]),
+  ]);
   const invoiceIds = invoiceRows.map((invoice) => invoice.id);
   const paymentRows = invoiceIds.length
     ? await database.select().from(payments).where(inArray(payments.invoiceId, invoiceIds))
     : [];
-  const managedRows = tenantIds.length
-    ? await database.select().from(managedInvoices).where(inArray(managedInvoices.tenantId, tenantIds))
-    : [];
-  const maintenanceRows = await database
-    .select()
-    .from(maintenanceNotes)
-    .where(eq(maintenanceNotes.propertyId, propertyId));
   const roomRecords = deriveRoomStatuses(
     roomRows.map((room) => ({
       id: room.id,
@@ -391,6 +392,16 @@ export async function GET(request: Request) {
       data: {
         ...await readSnapshot(database, property.id),
         onboarding: property.onboarding as OnboardingChecklist,
+        property: {
+          namaKos: property.namaKos,
+          alamat: property.alamat,
+          tanggalJatuhTempoDefault: property.tanggalJatuhTempoDefault,
+          modeJatuhTempo: property.modeJatuhTempo,
+          theme: property.theme,
+          infoRekening: property.infoRekening,
+          aturanDenda: property.aturanDenda,
+          templateWa: property.templateWa,
+        },
       },
     });
   } catch (error) {
@@ -736,6 +747,46 @@ export async function PATCH(request: Request) {
         }
         update.tanggalJatuhTempoDefault = dueDay!;
       }
+      if (propertyInput.modeJatuhTempo !== undefined) {
+        if (propertyInput.modeJatuhTempo !== "serentak" && propertyInput.modeJatuhTempo !== "tanggal_masuk") {
+          throw new RequestError("Mode jatuh tempo tidak valid.", 400);
+        }
+        update.modeJatuhTempo = propertyInput.modeJatuhTempo;
+      }
+      if (propertyInput.theme !== undefined) {
+        if (propertyInput.theme !== "light" && propertyInput.theme !== "dark") {
+          throw new RequestError("Tema tampilan tidak valid.", 400);
+        }
+        update.theme = propertyInput.theme;
+      }
+      if (propertyInput.aturanDenda !== undefined) {
+        const rule = propertyInput.aturanDenda;
+        if (!rule || typeof rule !== "object" || Array.isArray(rule)) {
+          throw new RequestError("Aturan denda tidak valid.", 400);
+        }
+        const record = rule as Record<string, unknown>;
+        if (typeof record.aktif !== "boolean" ||
+            (record.jenis !== "nominal_per_hari" && record.jenis !== "persentase_sekali")) {
+          throw new RequestError("Aturan denda tidak valid.", 400);
+        }
+        const nilai = numericValue(record, "nilai");
+        const mulaiSetelahHari = numericValue(record, "mulaiSetelahHari");
+        if (!Number.isInteger(mulaiSetelahHari) || (record.jenis === "persentase_sekali" && nilai! > 100)) {
+          throw new RequestError("Nilai aturan denda tidak valid.", 400);
+        }
+        update.aturanDenda = {
+          aktif: record.aktif,
+          jenis: record.jenis,
+          nilai: nilai!,
+          mulaiSetelahHari: mulaiSetelahHari!,
+        };
+      }
+      if (propertyInput.templateWa !== undefined) {
+        if (typeof propertyInput.templateWa !== "string" || propertyInput.templateWa.length > 5000) {
+          throw new RequestError("Template WhatsApp tidak valid.", 400);
+        }
+        update.templateWa = propertyInput.templateWa;
+      }
       if (propertyInput.infoRekening !== undefined) {
         const info = propertyInput.infoRekening;
         if (!info || typeof info !== "object" || Array.isArray(info)) {
@@ -750,6 +801,14 @@ export async function PATCH(request: Request) {
       }
       if (!Object.keys(update).length) throw new RequestError("Tidak ada pengaturan yang diperbarui.", 400);
       await database.update(properties).set(update).where(eq(properties.id, property.id));
+      if (typeof propertyInput.namaKos === "string" && propertyInput.namaKos.trim()) {
+        const onboarding = property.onboarding as OnboardingChecklist;
+        if (!onboarding.isiNamaKos) {
+          await database.update(properties)
+            .set({ onboarding: { ...onboarding, isiNamaKos: true } })
+            .where(eq(properties.id, property.id));
+        }
+      }
     } else if (body.onboarding !== undefined) {
       const submitted = onboardingValue(body.onboarding);
       const current = property.onboarding as OnboardingChecklist;
@@ -850,6 +909,20 @@ export async function PATCH(request: Request) {
       if (input.periode !== undefined) {
         period = requiredText(input, "periode", 7);
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new RequestError("Periode tidak valid.", 400);
+        if (period !== current.periode) {
+          const [duplicate] = await database
+            .select({ id: managedInvoices.id })
+            .from(managedInvoices)
+            .where(and(
+              eq(managedInvoices.tenantId, current.tenantId),
+              eq(managedInvoices.periode, period),
+              ne(managedInvoices.id, current.id)
+            ))
+            .limit(1);
+          if (duplicate) {
+            throw new RequestError("Penghuni sudah memiliki tagihan pada periode tersebut.", 409);
+          }
+        }
       }
       const extra = input.biayaTambahan === undefined
         ? Number(current.biayaTambahan)
@@ -987,8 +1060,13 @@ export async function PATCH(request: Request) {
       }
       if (tenantInput.nama !== undefined) update.nama = requiredText(tenantInput, "nama", 150);
       if (tenantInput.noWa !== undefined) update.noWa = requiredText(tenantInput, "noWa", 40);
-      if (tenantInput.tglMasuk !== undefined) update.tglMasuk = dateValue(tenantInput, "tglMasuk")!;
-      if (tenantInput.hariJatuhTempo !== undefined) update.hariJatuhTempo = dayOfMonth(tenantInput);
+      if (tenantInput.tglMasuk !== undefined) {
+        const moveInDate = dateValue(tenantInput, "tglMasuk")!;
+        update.tglMasuk = moveInDate;
+        if (property.modeJatuhTempo === "tanggal_masuk") {
+          update.hariJatuhTempo = Number(moveInDate.slice(-2));
+        }
+      }
       if (tenantInput.tglKeluar !== undefined) update.tglKeluar = dateValue(tenantInput, "tglKeluar", true);
       if (tenantInput.catatan !== undefined) update.catatan = optionalText(tenantInput, "catatan", 2000);
       await database
@@ -1037,6 +1115,8 @@ export async function PATCH(request: Request) {
           namaKos: updatedProperty.namaKos,
           alamat: updatedProperty.alamat,
           tanggalJatuhTempoDefault: updatedProperty.tanggalJatuhTempoDefault,
+          modeJatuhTempo: updatedProperty.modeJatuhTempo,
+          theme: updatedProperty.theme,
           infoRekening: updatedProperty.infoRekening,
           aturanDenda: updatedProperty.aturanDenda,
           templateWa: updatedProperty.templateWa,

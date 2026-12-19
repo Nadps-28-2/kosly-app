@@ -68,6 +68,8 @@ export const properties = pgTable('properties', {
   namaKos: text('nama_kos').notNull(),
   alamat: text('alamat').notNull(),
   tanggalJatuhTempoDefault: integer('tanggal_jatuh_tempo_default').notNull().default(10),
+  modeJatuhTempo: text('mode_jatuh_tempo').notNull().default('serentak'),
+  theme: text('theme').notNull().default('light'),
   onboarding: jsonb('onboarding').notNull().default({
     isiNamaKos: false,
     tambahKamar: false,
@@ -179,6 +181,8 @@ export const subscriptionPayments = pgTable('subscription_payments', {
   status: text('status').notNull(),
   metode: text('metode').notNull(),
   nominal: numeric('nominal', { precision: 12, scale: 2 }).notNull(),
+  snapToken: text('snap_token'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
   dibayarPada: timestamp('dibayar_pada', { withTimezone: true }).notNull().defaultNow(),
   periodeDitambah: text('periode_ditambah').notNull(),
   appliedAt: timestamp('applied_at', { withTimezone: true }),

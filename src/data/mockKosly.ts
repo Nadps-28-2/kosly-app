@@ -82,6 +82,8 @@ export const INITIAL_PROPERTY: KosProperty = {
   namaKos: "Kos Melati Jaya",
   alamat: "Jl. Kaliurang Km 5, Sleman, Yogyakarta",
   tanggalJatuhTempoDefault: 10,
+  modeJatuhTempo: "serentak",
+  theme: "light",
   infoRekening: {
     namaBank: "BCA",
     nomorRekening: "1234567890",

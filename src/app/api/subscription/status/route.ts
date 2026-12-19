@@ -55,13 +55,14 @@ export async function GET(request: Request) {
     const paymentsList = await database
       .select()
       .from(subscriptionPayments)
-      .where(eq(subscriptionPayments.accountId, acc.id));
+      .where(eq(subscriptionPayments.accountId, acc.id))
+      .orderBy(desc(subscriptionPayments.dibayarPada));
 
     const pendingPayments = paymentsList.filter(
       (p) => (p.status || "").toLowerCase() === "pending"
     );
     if (pendingPayments.length > 0) {
-      const p = pendingPayments[pendingPayments.length - 1];
+      const p = pendingPayments[0];
       try {
         const midtransStatus = await checkMidtransTransactionStatus(
           p.midtransOrderId
@@ -100,6 +101,14 @@ export async function GET(request: Request) {
       .from(subscriptionPayments)
       .where(eq(subscriptionPayments.accountId, acc.id))
       .orderBy(desc(subscriptionPayments.dibayarPada));
+    const now = Date.now();
+    const pendingPayment = payments.find(
+      (payment) =>
+        payment.status.toLowerCase() === "pending" &&
+        payment.snapToken &&
+        payment.expiresAt &&
+        payment.expiresAt.getTime() > now
+    );
 
     const [prop] = await database
       .select()
@@ -129,11 +138,30 @@ export async function GET(request: Request) {
         namaKos: prop.namaKos,
         alamat: prop.alamat,
         tanggalJatuhTempoDefault: prop.tanggalJatuhTempoDefault,
+        modeJatuhTempo: prop.modeJatuhTempo,
+        theme: prop.theme,
         infoRekening: prop.infoRekening,
         aturanDenda: prop.aturanDenda,
         templateWa: prop.templateWa,
       } : null,
-      payments,
+      payments: payments.map((payment) => ({
+        id: payment.id,
+        midtransOrderId: payment.midtransOrderId,
+        status: payment.status,
+        metode: payment.metode,
+        nominal: payment.nominal,
+        dibayarPada: payment.dibayarPada,
+        periodeDitambah: payment.periodeDitambah,
+      })),
+      pendingPayment: pendingPayment
+        ? {
+            orderId: pendingPayment.midtransOrderId,
+            token: pendingPayment.snapToken,
+            expiresAt: pendingPayment.expiresAt,
+            nominal: Number(pendingPayment.nominal),
+            periodeDitambah: pendingPayment.periodeDitambah,
+          }
+        : null,
     });
   } catch (error: any) {
     console.error("GET /api/subscription/status error:", error);

@@ -50,6 +50,13 @@ export default function LanggananPage() {
   // Seed from context so the card renders immediately without a stale flash
   const [account, setAccount] = useState<any>(ctxAccount);
   const [subscriptionPayments, setSubscriptionPayments] = useState<any[]>(ctxPayments);
+  const [pendingPayment, setPendingPayment] = useState<{
+    orderId: string;
+    token: string;
+    expiresAt: string;
+    nominal: number;
+    periodeDitambah: string;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [snapModalOpen, setSnapModalOpen] = useState(false);
   const [paymentNotice, setPaymentNotice] = useState<{
@@ -80,6 +87,7 @@ export default function LanggananPage() {
         if (json.payments) {
           setSubscriptionPayments(json.payments);
         }
+        setPendingPayment(json.pendingPayment ?? null);
       }
     } catch (err) {
       console.error("Gagal mengambil status langganan:", err);
@@ -152,6 +160,23 @@ export default function LanggananPage() {
     }
   };
 
+  const launchSnapPayment = (orderId: string, token: string) => {
+    if (!window.snap) {
+      showToast({
+        title: "Jendela pembayaran belum siap",
+        detail: "Muat ulang halaman lalu lanjutkan transaksi kembali.",
+        tone: "warning",
+      });
+      return;
+    }
+    window.snap.pay(token, {
+      onSuccess: async () => handleSnapResult(orderId, "pending"),
+      onPending: async () => handleSnapResult(orderId, "pending"),
+      onError: async () => handleSnapResult(orderId, "failed"),
+      onClose: async () => handleSnapResult(orderId, "closed"),
+    });
+  };
+
   useEffect(() => {
     fetchStatus();
     fetch("/api/public/settings")
@@ -201,6 +226,14 @@ export default function LanggananPage() {
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
+        if (res.status === 409 && json.pendingPayment) {
+          setPendingPayment(json.pendingPayment);
+          setPaymentNotice({
+            type: "pending",
+            message: "Anda masih memiliki transaksi yang berlaku. Lanjutkan pembayaran yang ada sebelum membuat transaksi baru.",
+          });
+          return;
+        }
         showToast({ 
           title: "Gagal membuat transaksi", 
           detail: json.error || "Terjadi kesalahan saat memproses checkout.", 
@@ -220,20 +253,7 @@ export default function LanggananPage() {
       }
 
       if (json.token && window.snap) {
-        window.snap.pay(json.token, {
-          onSuccess: async () => {
-            await handleSnapResult(json.orderId, "pending");
-          },
-          onPending: async () => {
-            await handleSnapResult(json.orderId, "pending");
-          },
-          onError: async () => {
-            await handleSnapResult(json.orderId, "failed");
-          },
-          onClose: async () => {
-            await handleSnapResult(json.orderId, "closed");
-          },
-        });
+        launchSnapPayment(json.orderId, json.token);
       } else if (json.redirectUrl) {
         window.location.href = json.redirectUrl;
       } else {
@@ -265,15 +285,42 @@ export default function LanggananPage() {
 
         <button
           type="button"
-          onClick={() => setSnapModalOpen(true)}
+          onClick={() => pendingPayment
+            ? launchSnapPayment(pendingPayment.orderId, pendingPayment.token)
+            : setSnapModalOpen(true)}
           className="kosly-btn-primary w-full sm:w-auto"
         >
           <WalletIcon className="w-4 h-4" />
-          <span>Perpanjang Langganan Rp{currentPlanObj.price.toLocaleString("id-ID")}</span>
+          <span>{pendingPayment
+            ? "Lanjutkan Pembayaran"
+            : `Perpanjang Langganan Rp${currentPlanObj.price.toLocaleString("id-ID")}`}</span>
         </button>
       </div>
 
       <AccountStatusBanner />
+
+      {pendingPayment && (
+        <div
+          role="status"
+          className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950"
+        >
+          <div>
+            <p className="font-bold">Transaksi pembayaran masih pending</p>
+            <p className="text-sm mt-1">
+              {pendingPayment.orderId} · {formatRupiah(pendingPayment.nominal)} · {pendingPayment.periodeDitambah}.
+              {" "}Berlaku sampai {formatFullDateID(pendingPayment.expiresAt)}. Paket aktif setelah pembayaran diverifikasi.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => launchSnapPayment(pendingPayment.orderId, pendingPayment.token)}
+            className="kosly-btn-primary shrink-0"
+          >
+            <WalletIcon className="w-4 h-4" />
+            <span>Lanjutkan Pembayaran</span>
+          </button>
+        </div>
+      )}
 
       {paymentNotice && (
         <div
@@ -403,11 +450,13 @@ export default function LanggananPage() {
           </p>
           <button
             type="button"
-            onClick={() => setSnapModalOpen(true)}
+            onClick={() => pendingPayment
+              ? launchSnapPayment(pendingPayment.orderId, pendingPayment.token)
+              : setSnapModalOpen(true)}
             className="kosly-btn-primary shrink-0"
           >
             <WalletIcon className="w-4 h-4" />
-            <span>Perpanjang Langganan Sekarang</span>
+            <span>{pendingPayment ? "Lanjutkan Pembayaran" : "Perpanjang Langganan Sekarang"}</span>
           </button>
         </div>
       </section>

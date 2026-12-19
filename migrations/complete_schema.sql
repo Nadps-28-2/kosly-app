@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS public.properties (
     account_id UUID NOT NULL REFERENCES public.accounts(id) ON DELETE CASCADE,
     nama_kos TEXT NOT NULL,
     alamat TEXT NOT NULL,
+    tanggal_jatuh_tempo_default INTEGER NOT NULL DEFAULT 10,
+    mode_jatuh_tempo TEXT NOT NULL DEFAULT 'serentak',
+    theme TEXT NOT NULL DEFAULT 'light',
     onboarding JSONB NOT NULL DEFAULT '{"isiNamaKos": false, "tambahKamar": false, "tambahPenghuni": false, "lihatTagihanPertama": false, "dismissed": false}'::jsonb,
     aturan_denda JSONB NOT NULL DEFAULT '{"aktif": false, "jenis": "nominal_per_hari", "nilai": 10000, "mulaiSetelahHari": 3}'::jsonb,
     template_wa TEXT NOT NULL DEFAULT 'Halo Kak {nama}, tagihan sewa kamar {kamar} untuk periode {periode} sebesar {nominal} telah jatuh tempo pada {jatuh_tempo}. Mohon segera melakukan pembayaran. Terima kasih.'
@@ -123,6 +126,8 @@ CREATE TABLE IF NOT EXISTS public.subscription_payments (
     status TEXT NOT NULL,
     metode TEXT NOT NULL,
     nominal NUMERIC(12,2) NOT NULL,
+    snap_token TEXT,
+    expires_at TIMESTAMPTZ,
     dibayar_pada TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     periode_ditambah TEXT NOT NULL,
     applied_at TIMESTAMPTZ
