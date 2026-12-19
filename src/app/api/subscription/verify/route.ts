@@ -4,7 +4,10 @@ import { getAuth } from "@/lib/auth";
 import { getDb, schema } from "@/db";
 import { accounts, subscriptionPayments } from "@/db/schema";
 import { eq, asc } from "drizzle-orm";
-import { checkMidtransTransactionStatus } from "@/lib/midtrans";
+import {
+  checkMidtransTransactionStatus,
+  mapMidtransTransactionStatus,
+} from "@/lib/midtrans";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 import { sanitizeString } from "@/lib/validation";
 
@@ -151,25 +154,14 @@ export async function POST(request: Request) {
     }
 
     let verifiedCount = 0;
+    let targetPaymentStatus: "success" | "pending" | "failed" | null = null;
     for (const payment of paymentsToCheck) {
       const midtransStatus = await checkMidtransTransactionStatus(
         payment.midtransOrderId
       );
-      const txStatus = (
-        midtransStatus.transaction_status ||
-        midtransStatus.status ||
-        ""
-      ).toLowerCase();
-
-      let newStatus = "success";
-      if (
-        txStatus === "deny" ||
-        txStatus === "expire" ||
-        txStatus === "cancel" ||
-        txStatus === "gagal"
-      ) {
-        newStatus = "failed";
-      }
+      const newStatus = mapMidtransTransactionStatus(
+        midtransStatus.transaction_status
+      );
 
       await database
         .update(subscriptionPayments)
@@ -182,12 +174,19 @@ export async function POST(request: Request) {
         })
         .where(eq(subscriptionPayments.id, payment.id));
 
+      if (payment.midtransOrderId === targetOrderId) {
+        targetPaymentStatus = newStatus;
+      }
       verifiedCount++;
     }
 
     await reconcileAccountSubscription(acc.id, database);
 
-    return NextResponse.json({ success: true, verifiedCount });
+    return NextResponse.json({
+      success: true,
+      verifiedCount,
+      paymentStatus: targetPaymentStatus,
+    });
   } catch (error: any) {
     console.error("POST /api/subscription/verify error:", error);
     return NextResponse.json(

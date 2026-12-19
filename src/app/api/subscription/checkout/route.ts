@@ -126,44 +126,13 @@ export async function POST(request: Request) {
       .values({
         accountId: acc.id,
         midtransOrderId: orderId,
-        status: snapResult.isSimulation ? "success" : "pending",
+        status: "pending",
         metode,
         nominal: String(nominal),
         dibayarPada: new Date(),
         periodeDitambah,
       })
       .returning();
-
-    // If simulation mode or auto-settled in sandbox without webhook, update account subscription immediately
-    if (snapResult.isSimulation) {
-      const baseDate = acc.subscriptionEndsAt
-        ? new Date(acc.subscriptionEndsAt)
-        : acc.trialEndsAt
-        ? new Date(acc.trialEndsAt)
-        : new Date();
-
-      const now = new Date();
-      const effectiveBase = baseDate > now ? baseDate : now;
-      const nextExpiresAt = new Date(effectiveBase);
-
-      if (planType === "quarterly") {
-        nextExpiresAt.setMonth(nextExpiresAt.getMonth() + 3);
-      } else if (planType === "yearly") {
-        nextExpiresAt.setFullYear(nextExpiresAt.getFullYear() + 1);
-      } else {
-        nextExpiresAt.setMonth(nextExpiresAt.getMonth() + 1);
-      }
-
-      await db
-        .update(accounts)
-        .set({
-          planStatus: "active",
-          planName: `Paket Kosly Pro (${periodeDitambah})`,
-          subscriptionEndsAt: nextExpiresAt,
-          readOnlySince: null,
-        })
-        .where(eq(accounts.id, acc.id));
-    }
 
     return NextResponse.json({
       success: true,

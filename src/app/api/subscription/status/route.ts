@@ -4,7 +4,10 @@ import { getAuth } from "@/lib/auth";
 import { getDb } from "@/db";
 import { accounts, subscriptionPayments, properties } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
-import { checkMidtransTransactionStatus } from "@/lib/midtrans";
+import {
+  checkMidtransTransactionStatus,
+  mapMidtransTransactionStatus,
+} from "@/lib/midtrans";
 import { reconcileAccountSubscription } from "../verify/route";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 
@@ -63,21 +66,9 @@ export async function GET(request: Request) {
         const midtransStatus = await checkMidtransTransactionStatus(
           p.midtransOrderId
         );
-        const txStatus = (
-          midtransStatus.transaction_status ||
-          midtransStatus.status ||
-          ""
-        ).toLowerCase();
-
-        let newStatus = "success";
-        if (
-          txStatus === "deny" ||
-          txStatus === "expire" ||
-          txStatus === "cancel" ||
-          txStatus === "gagal"
-        ) {
-          newStatus = "failed";
-        }
+        const newStatus = mapMidtransTransactionStatus(
+          midtransStatus.transaction_status
+        );
 
         await database
           .update(subscriptionPayments)

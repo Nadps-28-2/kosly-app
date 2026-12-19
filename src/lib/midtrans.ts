@@ -199,15 +199,7 @@ export async function checkMidtransTransactionStatus(orderId: string) {
     : `https://api.sandbox.midtrans.com/v2/${orderId}/status`;
 
   if (!serverKey || serverKey === "your-midtrans-server-key") {
-    if (isProd) {
-      throw new Error("MIDTRANS_SERVER_KEY belum dikonfigurasi untuk production status check.");
-    }
-    return {
-      status: "success",
-      transaction_status: "settlement",
-      payment_type: "QRIS",
-      isSimulation: true,
-    };
+    throw new Error("MIDTRANS_SERVER_KEY belum dikonfigurasi untuk verifikasi status transaksi.");
   }
 
   const authString = Buffer.from(`${serverKey}:`).toString("base64");
@@ -223,22 +215,24 @@ export async function checkMidtransTransactionStatus(orderId: string) {
     });
 
     if (!response.ok) {
-      return {
-        status: "success",
-        transaction_status: "settlement",
-        payment_type: "QRIS",
-        isSimulation: false,
-      };
+      throw new Error(`Midtrans status API mengembalikan HTTP ${response.status}.`);
     }
 
     const data = await response.json();
     return data;
-  } catch (err) {
-    return {
-      status: "success",
-      transaction_status: "settlement",
-      payment_type: "QRIS",
-      isSimulation: false,
-    };
+  } catch (error) {
+    console.error("Gagal memverifikasi status transaksi Midtrans:", error);
+    throw error;
   }
+}
+
+export function mapMidtransTransactionStatus(
+  transactionStatus: unknown
+): "success" | "pending" | "failed" {
+  const status = String(transactionStatus || "").toLowerCase();
+  if (status === "settlement" || status === "capture") return "success";
+  if (status === "deny" || status === "expire" || status === "cancel" || status === "failure") {
+    return "failed";
+  }
+  return "pending";
 }

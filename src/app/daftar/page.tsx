@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useKosly } from "@/context/KoslyContext";
 import { KoslyLogo } from "@/components/KoslyLogo";
 import { CheckCircleIcon, EyeIcon, EyeOffIcon, MoonIcon, SunIcon } from "@/components/Icons";
-import { authClient } from "@/lib/auth-client";
+import { authClient, requestOtpEmail } from "@/lib/auth-client";
 
 function getIndonesianAuthError(error: any, fallback: string): string {
   const code = error?.code || "";
@@ -110,7 +110,8 @@ export default function DaftarPage() {
 
   const handleRegisterForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!namaPemilik || !namaKos || !noWa || !email || !password) {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!namaPemilik || !namaKos || !noWa || !normalizedEmail || !password) {
       showToast({ title: "Form belum lengkap", detail: "Harap isi semua kolom pendaftaran.", tone: "warning" });
       return;
     }
@@ -118,14 +119,14 @@ export default function DaftarPage() {
     if (typeof window !== "undefined") {
       localStorage.setItem(
         "kosly_signup_draft",
-        JSON.stringify({ namaPemilik, namaKos, noWa, email })
+        JSON.stringify({ namaPemilik, namaKos, noWa, email: normalizedEmail })
       );
     }
 
     setLoading(true);
     try {
       const { data, error } = await authClient.signUp.email({
-        email,
+        email: normalizedEmail,
         password,
         name: namaPemilik,
       });
@@ -139,30 +140,19 @@ export default function DaftarPage() {
       }
 
       setStep("otp");
-      router.replace(`/daftar?step=otp&email=${encodeURIComponent(email.trim())}`);
-      try {
-        const otpRes = await authClient.emailOtp.sendVerificationOtp({
-          email,
-          type: "email-verification",
-        });
-        if (otpRes.error) {
-          showToast({
-            title: "Gagal mengirim OTP",
-            detail: getIndonesianAuthError(otpRes.error, "Gagal mengirim kode verifikasi email."),
-            tone: "warning",
-          });
-        } else {
-          showToast({
-            title: "Kode OTP Terkirim",
-            detail: `Periksa kotak masuk email ${email} untuk verifikasi pendaftaran.`,
-            tone: "info",
-          });
-        }
-      } catch (err: any) {
+      router.replace(`/daftar?step=otp&email=${encodeURIComponent(normalizedEmail)}`);
+      const otpRes = await requestOtpEmail(normalizedEmail, "email-verification");
+      if (otpRes.error) {
         showToast({
           title: "Gagal mengirim OTP",
-          detail: getIndonesianAuthError(err, "Terjadi kesalahan koneksi saat mengirim kode verifikasi email."),
+          detail: getIndonesianAuthError(otpRes.error, "Gagal mengirim kode verifikasi email."),
           tone: "warning",
+        });
+      } else {
+        showToast({
+          title: "Kode OTP Terkirim",
+          detail: `Periksa kotak masuk email ${normalizedEmail} untuk verifikasi pendaftaran.`,
+          tone: "info",
         });
       }
     } catch (err: any) {
@@ -179,10 +169,7 @@ export default function DaftarPage() {
   const handleResendOtp = async () => {
     setLoading(true);
     try {
-      const { error } = await authClient.emailOtp.sendVerificationOtp({
-        email,
-        type: "email-verification",
-      });
+    const { error } = await requestOtpEmail(email, "email-verification");
       if (error) {
         showToast({
           title: "Gagal mengirim OTP",
@@ -193,7 +180,7 @@ export default function DaftarPage() {
       }
       showToast({
         title: "Kode OTP baru dikirim",
-        detail: `Periksa email ${email}.`,
+        detail: `Periksa email ${email.trim().toLowerCase()}.`,
         tone: "info",
       });
     } catch (err: any) {
@@ -217,7 +204,7 @@ export default function DaftarPage() {
     setLoading(true);
     try {
       const { data, error } = await authClient.emailOtp.verifyEmail({
-        email,
+        email: email.trim().toLowerCase(),
         otp: otpCode,
       });
       if (error) {

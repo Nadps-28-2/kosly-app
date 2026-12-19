@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { accounts, subscriptionPayments } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { verifyMidtransSignature } from "@/lib/midtrans";
+import {
+  mapMidtransTransactionStatus,
+  verifyMidtransSignature,
+} from "@/lib/midtrans";
 import { reconcileAccountSubscription } from "../verify/route";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 import { sanitizeString } from "@/lib/validation";
@@ -73,19 +76,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // Map transaction status
-    let newStatus = "pending";
-    if (transaction_status === "settlement" || transaction_status === "capture") {
-      newStatus = "success";
-    } else if (
-      transaction_status === "deny" ||
-      transaction_status === "expire" ||
-      transaction_status === "cancel"
-    ) {
-      newStatus = "failed";
-    } else if (transaction_status === "pending") {
-      newStatus = "pending";
-    }
+    const newStatus = mapMidtransTransactionStatus(transaction_status);
 
     // Update payment record
     await db

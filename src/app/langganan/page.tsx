@@ -52,6 +52,10 @@ export default function LanggananPage() {
   const [subscriptionPayments, setSubscriptionPayments] = useState<any[]>(ctxPayments);
   const [loading, setLoading] = useState(true);
   const [snapModalOpen, setSnapModalOpen] = useState(false);
+  const [paymentNotice, setPaymentNotice] = useState<{
+    type: "success" | "pending" | "closed" | "failed" | "info";
+    message: string;
+  } | null>(null);
   const [selectedPlan, setSelectedPlan] = useState("monthly");
   const [pricing, setPricing] = useState({
     monthlyPrice: 79000,
@@ -84,18 +88,67 @@ export default function LanggananPage() {
     }
   };
 
-  const verifyAndFetch = async (orderId?: string) => {
+  const verifyAndFetch = async (
+    orderId: string
+  ): Promise<"success" | "pending" | "failed" | null> => {
+    let paymentStatus: "success" | "pending" | "failed" | null = null;
     try {
-      await fetch("/api/subscription/verify", {
+      const response = await fetch("/api/subscription/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ orderId }),
       });
+      const result = await response.json();
+      if (response.ok && result.success) {
+        if (["success", "pending", "failed"].includes(result.paymentStatus)) {
+          paymentStatus = result.paymentStatus;
+        }
+      } else {
+        console.error("Verifikasi pembayaran ditolak:", result.error);
+      }
     } catch (err) {
       console.error("Gagal verifikasi pembayaran:", err);
     } finally {
       await fetchStatus();
       await refreshSubscription();
+    }
+    return paymentStatus;
+  };
+
+  const handleSnapResult = async (
+    orderId: string,
+    fallback: "pending" | "closed" | "failed"
+  ) => {
+    const status = await verifyAndFetch(orderId);
+    if (status === "success") {
+      setPaymentNotice({
+        type: "success",
+        message: "Pembayaran terverifikasi berhasil. Masa aktif langganan telah diperbarui.",
+      });
+    } else if (status === "failed") {
+      setPaymentNotice({
+        type: "failed",
+        message: "Pembayaran gagal atau kedaluwarsa. Masa aktif langganan tidak berubah.",
+      });
+    } else if (status === "pending") {
+      setPaymentNotice(
+        fallback === "closed"
+          ? {
+              type: "closed",
+              message: "Jendela pembayaran ditutup. Transaksi belum dibayar atau masih diproses; masa aktif belum bertambah.",
+            }
+          : {
+              type: "pending",
+              message: "Pembayaran masih tertunda. Selesaikan instruksi pembayaran; masa aktif akan bertambah setelah pembayaran terverifikasi.",
+            }
+      );
+    } else {
+      setPaymentNotice({
+        type: "info",
+        message: fallback === "closed"
+          ? "Jendela pembayaran ditutup. Status transaksi belum dapat diverifikasi; masa aktif belum bertambah."
+          : "Status transaksi belum dapat diverifikasi. Masa aktif belum bertambah; silakan periksa kembali beberapa saat lagi.",
+      });
     }
   };
 
@@ -158,33 +211,36 @@ export default function LanggananPage() {
 
       setSnapModalOpen(false);
 
+      if (json.isSimulation) {
+        setPaymentNotice({
+          type: "info",
+          message: "Midtrans belum dikonfigurasi. Transaksi simulasi tidak mengaktifkan atau memperpanjang langganan.",
+        });
+        return;
+      }
+
       if (json.token && window.snap) {
         window.snap.pay(json.token, {
-          onSuccess: async (result) => {
-            console.log("Midtrans payment success:", result);
-            showToast({ title: "Pembayaran Berhasil", detail: "Terima kasih! Langganan Anda sedang diperbarui.", tone: "success" });
-            await verifyAndFetch(json.orderId);
+          onSuccess: async () => {
+            await handleSnapResult(json.orderId, "pending");
           },
-          onPending: async (result) => {
-            console.log("Midtrans payment pending:", result);
-            showToast({ title: "Pembayaran Tertunda", detail: "Silakan selesaikan pembayaran sesuai instruksi di aplikasi pembayaran Anda.", tone: "warning" });
-            await verifyAndFetch(json.orderId);
+          onPending: async () => {
+            await handleSnapResult(json.orderId, "pending");
           },
-          onError: async (result) => {
-            console.error("Midtrans payment error:", result);
-            showToast({ title: "Pembayaran Gagal", detail: "Pembayaran gagal atau dibatalkan. Silakan coba kembali.", tone: "warning" });
-            await verifyAndFetch(json.orderId);
+          onError: async () => {
+            await handleSnapResult(json.orderId, "failed");
           },
           onClose: async () => {
-            await verifyAndFetch(json.orderId);
+            await handleSnapResult(json.orderId, "closed");
           },
         });
       } else if (json.redirectUrl) {
         window.location.href = json.redirectUrl;
       } else {
-        // Simulation mode
-        showToast({ title: "Simulasi Pembayaran", detail: "Transaksi berhasil diproses (Mode Simulasi).", tone: "success" });
-        await verifyAndFetch(json.orderId);
+        setPaymentNotice({
+          type: "info",
+          message: "Jendela pembayaran tidak tersedia. Transaksi belum diverifikasi dan masa aktif tidak berubah.",
+        });
       }
     } catch (err: any) {
       console.error("Checkout error:", err);
@@ -218,6 +274,32 @@ export default function LanggananPage() {
       </div>
 
       <AccountStatusBanner />
+
+      {paymentNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`flex items-start justify-between gap-4 rounded-xl border p-4 text-sm ${
+            paymentNotice.type === "success"
+              ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+              : paymentNotice.type === "failed"
+              ? "border-red-300 bg-red-50 text-red-900"
+              : paymentNotice.type === "pending" || paymentNotice.type === "closed"
+              ? "border-amber-300 bg-amber-50 text-amber-900"
+              : "border-slate-300 bg-slate-50 text-slate-800"
+          }`}
+        >
+          <p>{paymentNotice.message}</p>
+          <button
+            type="button"
+            aria-label="Tutup pemberitahuan pembayaran"
+            onClick={() => setPaymentNotice(null)}
+            className="shrink-0"
+          >
+            <XIcon className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {/* Current Plan Card */}
       <section className="kosly-surface p-6 sm:p-8 space-y-6">

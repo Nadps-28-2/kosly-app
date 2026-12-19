@@ -1,7 +1,62 @@
 import nodemailer from "nodemailer";
 
+type OtpEmailProvider = "resend" | "smtp" | "none";
+
+function sanitizeLogCode(value: string): string {
+  return /^[a-zA-Z0-9_.-]{1,80}$/.test(value) ? value : "provider_error";
+}
+
 function getEnv(key: string): string | undefined {
   return process.env[key];
+}
+
+export function maskEmailAddress(email: string): string {
+  const [localPart, domain] = email.split("@");
+  if (!localPart || !domain) return "***";
+  return `${localPart[0]}***@${domain}`;
+}
+
+function logDelivery({
+  result,
+  email,
+  flow,
+  provider,
+  providerStatus,
+  providerId,
+  errorCode,
+}: {
+  result: "sent" | "failed";
+  email: string;
+  flow: string;
+  provider: OtpEmailProvider;
+  providerStatus: number | null;
+  providerId: string | null;
+  errorCode?: string;
+}) {
+  const entry = {
+    event: "otp_email_delivery",
+    result,
+    email: maskEmailAddress(email),
+    flow,
+    provider,
+    providerStatus,
+    providerId,
+    ...(errorCode ? { errorCode } : {}),
+  };
+  const serialized = JSON.stringify(entry);
+  if (result === "sent") {
+    console.info("[OTP_EMAIL]", serialized);
+  } else {
+    console.error("[OTP_EMAIL]", serialized);
+  }
+}
+
+function getErrorCode(error: unknown): string {
+  if (typeof error !== "object" || error === null || !("code" in error)) {
+    return "delivery_error";
+  }
+  const code = error.code;
+  return typeof code === "string" ? sanitizeLogCode(code) : "delivery_error";
 }
 
 export async function sendOtpEmail({
@@ -13,10 +68,7 @@ export async function sendOtpEmail({
   otp: string;
   type: string;
 }) {
-  // Always log clearly to console in development
-  console.log(
-    `\n=== [KOSLY OTP] Type: ${type} | Email: ${email} | Kode OTP: ${otp} ===\n`
-  );
+  const normalizedEmail = email.trim().toLowerCase();
 
   let subject = "Kode OTP Kosly Anda";
   if (type === "sign-in") {
@@ -44,14 +96,17 @@ export async function sendOtpEmail({
     </div>
   `;
 
-  const to = email;
-  const resendApiKey = getEnv("RESEND_API_KEY") || process.env.RESEND_API_KEY;
+  const resendApiKey = getEnv("RESEND_API_KEY");
 
-  // 1. Resend HTTP API (Primary / Required on Cloudflare Workers)
+  // 1. Resend HTTP API (primary provider)
   if (resendApiKey) {
+    const fromEmail =
+      getEnv("EMAIL_FROM") ||
+      getEnv("RESEND_FROM_EMAIL") ||
+      "Kosly <noreply@kosly.web.id>";
+    let response: Response;
     try {
-      const fromEmail = getEnv("EMAIL_FROM") || process.env.EMAIL_FROM || getEnv("RESEND_FROM_EMAIL") || process.env.RESEND_FROM_EMAIL || "Kosly <noreply@kosly.web.id>";
-      const res = await fetch("https://api.resend.com/emails", {
+      response = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${resendApiKey}`,
@@ -59,24 +114,64 @@ export async function sendOtpEmail({
         },
         body: JSON.stringify({
           from: fromEmail,
-          to,
+          to: normalizedEmail,
           subject,
           html,
         }),
       });
-
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => null);
-        const errorMsg = errorData?.message || errorData?.error || (await res.text());
-        throw new Error(`Resend API error (${res.status}): ${JSON.stringify(errorMsg)}`);
-      }
-
-      console.log(`[Resend] Successfully sent OTP email to ${email} via Resend`);
-      return;
     } catch (error) {
-      console.error("Error sending OTP email via Resend:", error);
-      throw error;
+      logDelivery({
+        result: "failed",
+        email: normalizedEmail,
+        flow: type,
+        provider: "resend",
+        providerStatus: null,
+        providerId: null,
+        errorCode: getErrorCode(error),
+      });
+      throw new Error("OTP email delivery failed through Resend.");
     }
+
+    let responseBody: Record<string, unknown> | null = null;
+    try {
+      const body = await response.json();
+      if (typeof body === "object" && body !== null) {
+        responseBody = body as Record<string, unknown>;
+      }
+    } catch {
+      // The HTTP status still determines delivery success if the provider body is malformed.
+    }
+    const resendId =
+      typeof responseBody?.id === "string" ? responseBody.id : null;
+
+    if (!response.ok) {
+      const providerError =
+        typeof responseBody?.name === "string"
+          ? sanitizeLogCode(responseBody.name)
+          : typeof responseBody?.code === "string"
+            ? sanitizeLogCode(responseBody.code)
+            : `http_${response.status}`;
+      logDelivery({
+        result: "failed",
+        email: normalizedEmail,
+        flow: type,
+        provider: "resend",
+        providerStatus: response.status,
+        providerId: resendId,
+        errorCode: providerError,
+      });
+      throw new Error(`OTP email delivery failed through Resend (${response.status}).`);
+    }
+
+    logDelivery({
+      result: "sent",
+      email: normalizedEmail,
+      flow: type,
+      provider: "resend",
+      providerStatus: response.status,
+      providerId: resendId,
+    });
+    return;
   }
 
   // 2. Fallback SMTP when RESEND_API_KEY is not set
@@ -85,8 +180,10 @@ export async function sendOtpEmail({
   const smtpUser = getEnv("SMTP_USER") || getEnv("SMTP_EMAIL") || getEnv("GMAIL_USER");
   const smtpPass = getEnv("SMTP_PASS") || getEnv("SMTP_PASSWORD") || getEnv("GMAIL_APP_PASSWORD");
   const smtpFrom = getEnv("SMTP_FROM") || getEnv("EMAIL_FROM") || smtpUser || "noreply@kosly.id";
+  const hasAnySmtpConfig = Boolean(smtpHost || smtpUser || smtpPass);
 
   if (smtpHost && smtpUser && smtpPass) {
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
     try {
       const transporter = nodemailer.createTransport({
         host: smtpHost,
@@ -100,29 +197,70 @@ export async function sendOtpEmail({
         greetingTimeout: 8000,
         socketTimeout: 10000,
       });
-
-      const sendPromise = transporter.sendMail({
-        from: smtpFrom,
-        to: email,
-        subject: subject,
-        html: html,
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(
+          () => reject(new Error("SMTP sendMail timed out")),
+          10000
+        );
       });
-
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("SMTP sendMail timed out after 10 seconds")), 10000)
-      );
-
-      await Promise.race([sendPromise, timeoutPromise]);
-
-      console.log(`[SMTP] Successfully sent OTP email to ${email} via SMTP (${smtpHost}:${smtpPort})`);
+      const info = await Promise.race([
+        transporter.sendMail({
+          from: smtpFrom,
+          to: normalizedEmail,
+          subject,
+          html,
+        }),
+        timeoutPromise,
+      ]);
+      const smtpStatusMatch =
+        typeof info.response === "string" ? info.response.match(/^(\d{3})/) : null;
+      logDelivery({
+        result: "sent",
+        email: normalizedEmail,
+        flow: type,
+        provider: "smtp",
+        providerStatus: smtpStatusMatch ? Number(smtpStatusMatch[1]) : null,
+        providerId: info.messageId || null,
+      });
       return;
     } catch (error) {
-      console.error("[SMTP] Failed to send OTP email via SMTP (or timed out):", error);
-      throw error;
+      const responseCode =
+        typeof error === "object" &&
+        error !== null &&
+        "responseCode" in error &&
+        typeof error.responseCode === "number"
+          ? error.responseCode
+          : null;
+      const providerId =
+        typeof error === "object" &&
+        error !== null &&
+        "messageId" in error &&
+        typeof error.messageId === "string"
+          ? error.messageId
+          : null;
+      logDelivery({
+        result: "failed",
+        email: normalizedEmail,
+        flow: type,
+        provider: "smtp",
+        providerStatus: responseCode,
+        providerId,
+        errorCode: getErrorCode(error),
+      });
+      throw new Error("OTP email delivery failed through SMTP.");
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
   }
 
-  if (!resendApiKey && !smtpHost) {
-    console.log("[Mailer] No SMTP or Resend credentials configured. Email logged to console mock fallback only.");
-  }
+  logDelivery({
+    result: "failed",
+    email: normalizedEmail,
+    flow: type,
+    provider: hasAnySmtpConfig ? "smtp" : "none",
+    providerStatus: null,
+    providerId: null,
+    errorCode: hasAnySmtpConfig ? "smtp_configuration_incomplete" : "provider_not_configured",
+  });
+  throw new Error("OTP email delivery provider is not configured.");
 }

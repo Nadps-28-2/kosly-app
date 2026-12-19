@@ -104,16 +104,7 @@ export function getAuth(database = getDb()) {
       emailOTP({
         expiresIn: 900, // 15 minutes expiration to prevent instant expiration issues
         async sendVerificationOTP({ email, otp, type }) {
-          try {
-            if (type === "forget-password") {
-              console.log(`[Auth] Triggering password reset OTP email for ${email}`);
-            }
-            await sendOtpEmail({ email, otp, type });
-            console.log(`[Auth] Successfully sent OTP email (type: ${type}) to ${email}`);
-          } catch (err: any) {
-            console.error(`[Auth] Failed to send OTP email (type: ${type}) to ${email}:`, unwrapError(err));
-            throw err;
-          }
+          await sendOtpEmail({ email: email.trim().toLowerCase(), otp, type });
         },
       }),
     ],

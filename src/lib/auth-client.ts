@@ -7,6 +7,41 @@ export const authClient = createAuthClient({
 });
 export const { signIn, signUp, useSession, signOut } = authClient;
 
+export type OtpEmailFlow = "email-verification" | "forget-password";
+
+export async function requestOtpEmail(email: string, type: OtpEmailFlow) {
+  try {
+    const response = await fetch("/api/otp/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: email.trim().toLowerCase(), type }),
+    });
+    const result = await response.json();
+
+    if (!response.ok) {
+      return {
+        data: null,
+        error: {
+          status: response.status,
+          code: result.code || "OTP_SEND_FAILED",
+          message: result.message || "Kode OTP gagal dikirim. Silakan coba lagi.",
+        },
+      };
+    }
+
+    return { data: result, error: null };
+  } catch {
+    return {
+      data: null,
+      error: {
+        status: 0,
+        code: "OTP_NETWORK_ERROR",
+        message: "Tidak dapat menghubungi layanan OTP. Coba lagi nanti.",
+      },
+    };
+  }
+}
+
 const AUTH_PAGE_PATHS = ["/masuk", "/daftar"];
 
 export function isAuthPagePath(pathname: string) {

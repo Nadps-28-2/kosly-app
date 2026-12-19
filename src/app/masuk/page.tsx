@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useKosly } from "@/context/KoslyContext";
 import { KoslyLogo } from "@/components/KoslyLogo";
 import { CheckCircleIcon, EyeIcon, EyeOffIcon, MoonIcon, SunIcon } from "@/components/Icons";
-import { authClient } from "@/lib/auth-client";
+import { authClient, requestOtpEmail } from "@/lib/auth-client";
 
 function getIndonesianAuthError(error: any, fallback: string): string {
   const code = error?.code || "";
@@ -149,22 +149,23 @@ export default function MasukPage() {
 
         const user = (data as any)?.user;
         if (user && user.emailVerified === false) {
-          try {
-            await authClient.signOut();
-          } catch {}
-          try {
-            await authClient.emailOtp.sendVerificationOtp({
-              email,
-              type: "email-verification",
+          await authClient.signOut();
+          const { error: otpError } = await requestOtpEmail(cleanedEmail, "email-verification");
+          if (otpError) {
+            showToast({
+              title: "Gagal mengirim OTP",
+              detail: getIndonesianAuthError(otpError, "Gagal mengirim kode verifikasi. Anda dapat mencoba ulang dari halaman OTP."),
+              tone: "warning",
             });
-          } catch {}
-          showToast({
-            title: "Email Belum Diverifikasi",
-            detail: "Akun Anda belum diverifikasi dengan kode OTP. Silakan masukkan kode OTP yang dikirim ke email Anda.",
-            tone: "warning",
-          });
+          } else {
+            showToast({
+              title: "Email Belum Diverifikasi",
+              detail: "Kode OTP dikirim. Silakan periksa email Anda untuk melanjutkan.",
+              tone: "warning",
+            });
+          }
           setLoading(false);
-          router.push(`/daftar?step=otp&email=${encodeURIComponent(email)}`);
+          router.push(`/daftar?step=otp&email=${encodeURIComponent(cleanedEmail)}`);
           return;
         }
 
@@ -196,10 +197,7 @@ export default function MasukPage() {
         window.location.assign(targetPath);
         return;
       } else if (mode === "reset") {
-        const { data, error } = await authClient.emailOtp.sendVerificationOtp({
-          email,
-          type: "forget-password",
-        });
+        const { data, error } = await requestOtpEmail(email, "forget-password");
         if (error) {
           const detail = getIndonesianAuthError(error, "Terjadi kesalahan saat mengirim kode OTP pemulihan.");
           setErrorMessage(detail);
@@ -231,7 +229,7 @@ export default function MasukPage() {
           return;
         }
         const { data, error } = await authClient.emailOtp.resetPassword({
-          email,
+          email: email.trim().toLowerCase(),
           otp: otpCode,
           password: newPassword,
         });
