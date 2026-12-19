@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   description:
     "Tagihan kos tercatat otomatis, yang telat langsung ketahuan. Kelola penghuni dan penagihan WhatsApp dalam satu tempat.",
   icons: {
-    icon: "/brand/favicon.svg",
+    icon: "/favicon.ico",
   },
 };
 
