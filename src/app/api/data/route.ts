@@ -589,19 +589,24 @@ export async function POST(request: Request) {
         const receipt = row.receipt && typeof row.receipt === "object" && !Array.isArray(row.receipt)
           ? row.receipt as Record<string, unknown>
           : null;
+        const period = requiredText(row, "periode", 7);
+        const dueDate = dateValue(row, "jatuhTempo")!;
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period) || dueDate.slice(0, 7) !== period) {
+          throw new RequestError("Tanggal jatuh tempo harus berada dalam periode tagihan.", 400);
+        }
         return {
           id: relationId(managedMap, row.id, "managedInvoice.id"),
           invoiceNumber: requiredText(row, "invoiceNumber", 100),
           tenantId: relationId(tenantMap, row.tenantId, "managedInvoice.tenantId"),
           roomId: relationId(roomMap, row.roomId, "managedInvoice.roomId"),
-          periode: requiredText(row, "periode", 20),
+          periode: period,
           siklusSewa: requiredText(row, "siklusSewa", 30),
           hargaSewaDasar: String(numericValue(row, "hargaSewaDasar")!),
           biayaTambahanLabel: optionalText(row, "biayaTambahanLabel", 255),
           biayaTambahan: String(numericValue(row, "biayaTambahan", true) ?? 0),
           diskon: String(numericValue(row, "diskon", true) ?? 0),
           totalTagihan: String(numericValue(row, "totalTagihan")!),
-          jatuhTempo: dateValue(row, "jatuhTempo")!,
+          jatuhTempo: dueDate,
           status: requiredText(row, "status", 30),
           receiptNumber: receipt ? requiredText(receipt, "receiptNumber", 100) : null,
           receiptTanggalBayar: receipt ? dateValue(receipt, "tanggalBayar") : null,
@@ -714,7 +719,38 @@ export async function PATCH(request: Request) {
     const database = getDb();
     const property = await getOwnerProperty(database);
 
-    if (body.onboarding !== undefined) {
+    if (body.property && typeof body.property === "object" && !Array.isArray(body.property)) {
+      const propertyInput = body.property as Record<string, unknown>;
+      const update: Partial<typeof properties.$inferInsert> = {};
+      if (propertyInput.namaKos !== undefined) update.namaKos = requiredText(propertyInput, "namaKos", 100);
+      if (propertyInput.alamat !== undefined) {
+        if (typeof propertyInput.alamat !== "string" || propertyInput.alamat.length > 500) {
+          throw new RequestError("Alamat tidak valid.", 400);
+        }
+        update.alamat = propertyInput.alamat.trim();
+      }
+      if (propertyInput.tanggalJatuhTempoDefault !== undefined) {
+        const dueDay = numericValue(propertyInput, "tanggalJatuhTempoDefault");
+        if (!Number.isInteger(dueDay) || dueDay! < 1 || dueDay! > 31) {
+          throw new RequestError("Tanggal jatuh tempo default harus 1 sampai 31.", 400);
+        }
+        update.tanggalJatuhTempoDefault = dueDay!;
+      }
+      if (propertyInput.infoRekening !== undefined) {
+        const info = propertyInput.infoRekening;
+        if (!info || typeof info !== "object" || Array.isArray(info)) {
+          throw new RequestError("Info rekening tidak valid.", 400);
+        }
+        const record = info as Record<string, unknown>;
+        update.infoRekening = {
+          namaBank: typeof record.namaBank === "string" ? record.namaBank.slice(0, 100) : "",
+          nomorRekening: typeof record.nomorRekening === "string" ? record.nomorRekening.slice(0, 100) : "",
+          atasNama: typeof record.atasNama === "string" ? record.atasNama.slice(0, 100) : "",
+        };
+      }
+      if (!Object.keys(update).length) throw new RequestError("Tidak ada pengaturan yang diperbarui.", 400);
+      await database.update(properties).set(update).where(eq(properties.id, property.id));
+    } else if (body.onboarding !== undefined) {
       const submitted = onboardingValue(body.onboarding);
       const current = property.onboarding as OnboardingChecklist;
       const onboarding = {
@@ -728,6 +764,131 @@ export async function PATCH(request: Request) {
         .update(properties)
         .set({ onboarding })
         .where(eq(properties.id, property.id));
+    } else if (typeof body.deleteTenantId === "string") {
+      const [tenant] = await database
+        .select({ id: tenants.id })
+        .from(tenants)
+        .innerJoin(rooms, eq(tenants.roomId, rooms.id))
+        .where(and(
+          eq(tenants.id, body.deleteTenantId),
+          eq(rooms.propertyId, property.id)
+        ))
+        .limit(1);
+      if (!tenant) throw new RequestError("Data penghuni tidak ditemukan.", 404);
+      const [invoice] = await database
+        .select({ id: invoices.id })
+        .from(invoices)
+        .where(eq(invoices.tenantId, tenant.id))
+        .limit(1);
+      const [managedInvoice] = await database
+        .select({ id: managedInvoices.id })
+        .from(managedInvoices)
+        .where(eq(managedInvoices.tenantId, tenant.id))
+        .limit(1);
+      if (invoice || managedInvoice) {
+        throw new RequestError("Penghuni memiliki riwayat tagihan. Tandai sebagai keluar agar rekap tetap utuh.", 409);
+      }
+      await database.delete(tenants).where(eq(tenants.id, tenant.id));
+    } else if (typeof body.deleteRoomId === "string") {
+      const [room] = await database
+        .select({ id: rooms.id })
+        .from(rooms)
+        .where(and(eq(rooms.id, body.deleteRoomId), eq(rooms.propertyId, property.id)))
+        .limit(1);
+      if (!room) throw new RequestError("Data kamar tidak ditemukan.", 404);
+      const [tenant] = await database.select({ id: tenants.id }).from(tenants).where(eq(tenants.roomId, room.id)).limit(1);
+      const [invoice] = await database.select({ id: invoices.id }).from(invoices).where(eq(invoices.roomId, room.id)).limit(1);
+      const [managedInvoice] = await database.select({ id: managedInvoices.id }).from(managedInvoices).where(eq(managedInvoices.roomId, room.id)).limit(1);
+      const [maintenanceNote] = await database.select({ id: maintenanceNotes.id }).from(maintenanceNotes).where(eq(maintenanceNotes.roomId, room.id)).limit(1);
+      if (tenant || invoice || managedInvoice || maintenanceNote) {
+        throw new RequestError("Kamar memiliki relasi atau riwayat. Hapus hanya kamar yang belum pernah digunakan.", 409);
+      }
+      await database.delete(rooms).where(eq(rooms.id, room.id));
+    } else if (typeof body.deleteManagedInvoiceId === "string") {
+      const [invoice] = await database
+        .select({ id: managedInvoices.id, status: managedInvoices.status, receiptNumber: managedInvoices.receiptNumber })
+        .from(managedInvoices)
+        .innerJoin(rooms, eq(managedInvoices.roomId, rooms.id))
+        .where(and(
+          eq(managedInvoices.id, body.deleteManagedInvoiceId),
+          eq(rooms.propertyId, property.id)
+        ))
+        .limit(1);
+      if (!invoice) throw new RequestError("Tagihan tidak ditemukan.", 404);
+      if (invoice.receiptNumber || invoice.status === "LUNAS") {
+        throw new RequestError("Tagihan lunas tidak dapat dihapus agar jejak pembayaran dan rekap tetap utuh.", 409);
+      }
+      await database.delete(managedInvoices).where(eq(managedInvoices.id, invoice.id));
+    } else if (typeof body.managedInvoiceId === "string") {
+      const [invoice] = await database
+        .select({ managedInvoice: managedInvoices, roomPrice: rooms.harga })
+        .from(managedInvoices)
+        .innerJoin(rooms, eq(managedInvoices.roomId, rooms.id))
+        .where(and(
+          eq(managedInvoices.id, body.managedInvoiceId),
+          eq(rooms.propertyId, property.id)
+        ))
+        .limit(1);
+      if (!invoice) throw new RequestError("Tagihan tidak ditemukan.", 404);
+      const current = invoice.managedInvoice;
+      if (current.receiptNumber || current.status === "LUNAS") {
+        throw new RequestError("Tagihan lunas tidak dapat diubah.", 409);
+      }
+      const input = body.managedInvoice && typeof body.managedInvoice === "object" && !Array.isArray(body.managedInvoice)
+        ? body.managedInvoice as Record<string, unknown>
+        : {};
+      const cycles = ["bulanan", "3_bulanan", "6_bulanan", "tahunan"] as const;
+      const multiplierByCycle = { bulanan: 1, "3_bulanan": 3, "6_bulanan": 6, tahunan: 12 };
+      let cycle = current.siklusSewa as keyof typeof multiplierByCycle;
+      if (input.siklusSewa !== undefined) {
+        if (typeof input.siklusSewa !== "string" || !cycles.includes(input.siklusSewa as typeof cycles[number])) {
+          throw new RequestError("Siklus sewa tidak valid.", 400);
+        }
+        cycle = input.siklusSewa as keyof typeof multiplierByCycle;
+      }
+      let period = current.periode;
+      if (input.periode !== undefined) {
+        period = requiredText(input, "periode", 7);
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new RequestError("Periode tidak valid.", 400);
+      }
+      const extra = input.biayaTambahan === undefined
+        ? Number(current.biayaTambahan)
+        : numericValue(input, "biayaTambahan")!;
+      const discount = input.diskon === undefined
+        ? Number(current.diskon)
+        : numericValue(input, "diskon")!;
+      const dueDate = input.jatuhTempo === undefined
+        ? String(current.jatuhTempo).slice(0, 10)
+        : dateValue(input, "jatuhTempo")!;
+      const dueDay = Number(dueDate.slice(-2));
+      const dayInPeriod = new Date(Number(period.slice(0, 4)), Number(period.slice(5, 7)), 0).getDate();
+      if (dueDay > dayInPeriod) {
+        throw new RequestError("Tanggal jatuh tempo harus berada dalam periode tagihan.", 400);
+      }
+      const base = Number(invoice.roomPrice) * multiplierByCycle[cycle];
+      const existingFine = Math.max(
+        0,
+        Number(current.totalTagihan) -
+          Number(current.hargaSewaDasar) -
+          Number(current.biayaTambahan) +
+          Number(current.diskon)
+      );
+      const total = Math.max(0, base + extra - discount + existingFine);
+      await database
+        .update(managedInvoices)
+        .set({
+          periode: period,
+          siklusSewa: cycle,
+          hargaSewaDasar: String(base),
+          biayaTambahan: String(extra),
+          biayaTambahanLabel: input.biayaTambahanLabel === undefined
+            ? current.biayaTambahanLabel
+            : optionalText(input, "biayaTambahanLabel", 255),
+          diskon: String(discount),
+          totalTagihan: String(total),
+          jatuhTempo: dueDate,
+        })
+        .where(eq(managedInvoices.id, current.id));
     } else if (typeof body.deleteMaintenanceNoteId === "string") {
       const [note] = await database
         .select({ id: maintenanceNotes.id })
@@ -872,6 +1033,14 @@ export async function PATCH(request: Request) {
       data: {
         ...await readSnapshot(database, property.id),
         onboarding: updatedProperty.onboarding as OnboardingChecklist,
+        property: {
+          namaKos: updatedProperty.namaKos,
+          alamat: updatedProperty.alamat,
+          tanggalJatuhTempoDefault: updatedProperty.tanggalJatuhTempoDefault,
+          infoRekening: updatedProperty.infoRekening,
+          aturanDenda: updatedProperty.aturanDenda,
+          templateWa: updatedProperty.templateWa,
+        },
       },
     });
   } catch (error) {

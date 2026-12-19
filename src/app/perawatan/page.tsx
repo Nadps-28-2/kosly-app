@@ -18,6 +18,7 @@ import {
   EditIcon,
   ImageIcon,
   PlusIcon,
+  TrashIcon,
   UploadIcon,
   WrenchIcon,
   XIcon,
@@ -33,7 +34,9 @@ export default function PerawatanPage() {
     isReadOnly,
     addMaintenanceNote,
     updateMaintenanceNote,
+    deleteMaintenanceNote,
     updateMaintenanceStatus,
+    showToast,
   } = useKosly();
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("semua");
@@ -41,6 +44,8 @@ export default function PerawatanPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [modalMode, setModalMode] = useState<"add" | "edit" | null>(null);
   const [editingNote, setEditingNote] = useState<MaintenanceNote | null>(null);
+  const [deletingNote, setDeletingNote] = useState<MaintenanceNote | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [previewPhoto, setPreviewPhoto] = useState<MaintenanceNote | null>(null);
 
   const counts = useMemo(() => {
@@ -359,6 +364,16 @@ export default function PerawatanPage() {
                     <span>Ubah</span>
                   </button>
 
+                  <button
+                    type="button"
+                    disabled={isReadOnly}
+                    onClick={() => setDeletingNote(note)}
+                    className="kosly-btn-outline-sm"
+                  >
+                    <TrashIcon className="w-3.5 h-3.5" />
+                    <span>Hapus</span>
+                  </button>
+
                   {note.status === "dilaporkan" && (
                     <button
                       type="button"
@@ -405,6 +420,55 @@ export default function PerawatanPage() {
           }}
           onClose={() => setModalMode(null)}
         />
+      )}
+
+      {deletingNote && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: "rgba(4, 52, 44, 0.5)" }}
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="delete-maintenance-title"
+        >
+          <div className="kosly-surface w-full max-w-md p-5 space-y-4">
+            <div>
+              <h2 id="delete-maintenance-title" className="text-[18px] font-bold">
+                Hapus catatan perawatan?
+              </h2>
+              <p className="text-[14px] mt-1" style={{ color: "var(--text-muted)" }}>
+                Catatan “{deletingNote.judul}” akan dihapus permanen.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeletingNote(null)}
+                className="kosly-btn-outline"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deleting || isReadOnly}
+                onClick={async () => {
+                  setDeleting(true);
+                  const result = await deleteMaintenanceNote(deletingNote.id);
+                  setDeleting(false);
+                  if (result.ok) {
+                    setDeletingNote(null);
+                  } else {
+                    showToast({ title: "Gagal menghapus catatan", detail: result.error, tone: "warning" });
+                  }
+                }}
+                className="kosly-btn-primary disabled:opacity-50"
+                style={{ backgroundColor: "var(--status-terlambat-text)" }}
+              >
+                {deleting ? "Menghapus..." : "Hapus Catatan"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {previewPhoto && previewPhoto.fotoUrl && (

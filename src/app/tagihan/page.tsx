@@ -20,11 +20,13 @@ import {
   AlertTriangleIcon,
   CheckCircleIcon,
   ClockIcon,
+  EditIcon,
   ExternalLinkIcon,
   PlusIcon,
   PrinterIcon,
   ReceiptIcon,
   RefreshIcon,
+  TrashIcon,
   WhatsAppIcon,
   XIcon,
 } from "@/components/Icons";
@@ -34,6 +36,7 @@ import { ConfirmModal } from "@/components/modals/ConfirmModal";
 import {
   BulkGenerateInvoiceModal,
   CreateManagedInvoiceModal,
+  EditManagedInvoiceModal,
   ManagedPayConfirmModal,
 } from "@/components/modals/ManagedInvoiceModals";
 
@@ -45,6 +48,8 @@ export default function TagihanPage() {
     managedInvoiceViews,
     isReadOnly,
     completeOnboardingTagihan,
+    deleteManagedInvoice,
+    showToast,
   } = useKosly();
 
   const [managedPeriod, setManagedPeriod] = useState<string>("2026-12");
@@ -57,6 +62,9 @@ export default function TagihanPage() {
   const [quickPickOpen, setQuickPickOpen] = useState(false);
   const [payingManagedInvoice, setPayingManagedInvoice] = useState<ManagedInvoiceView | null>(null);
   const [receiptManagedInvoice, setReceiptManagedInvoice] = useState<ManagedInvoiceView | null>(null);
+  const [editingManagedInvoice, setEditingManagedInvoice] = useState<ManagedInvoiceView | null>(null);
+  const [deletingManagedInvoice, setDeletingManagedInvoice] = useState<ManagedInvoiceView | null>(null);
+  const [deletingInvoice, setDeletingInvoice] = useState(false);
   const [wibTime, setWibTime] = useState("");
 
   useEffect(() => {
@@ -501,6 +509,27 @@ export default function TagihanPage() {
                                   <span className="hidden lg:inline">Catat Pembayaran</span>
                                   <span className="lg:hidden">Bayar</span>
                                 </button>
+                                <button
+                                  type="button"
+                                  disabled={isReadOnly}
+                                  onClick={() => setEditingManagedInvoice(inv)}
+                                  className="kosly-btn-outline-sm min-h-[44px]"
+                                  aria-label={`Ubah tagihan ${inv.invoiceNumber}`}
+                                >
+                                  <EditIcon className="w-3.5 h-3.5" />
+                                  <span className="hidden lg:inline">Ubah</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isReadOnly}
+                                  onClick={() => setDeletingManagedInvoice(inv)}
+                                  className="kosly-btn-outline-sm min-h-[44px]"
+                                  style={{ color: "var(--status-terlambat-text)" }}
+                                  aria-label={`Hapus tagihan ${inv.invoiceNumber}`}
+                                >
+                                  <TrashIcon className="w-3.5 h-3.5" />
+                                  <span className="hidden lg:inline">Hapus</span>
+                                </button>
                                 <a
                                   href={waUrl}
                                   target="_blank"
@@ -586,6 +615,14 @@ export default function TagihanPage() {
                           {formatPeriodLabel(inv.periode)} ·{" "}
                           {BILLING_CYCLE_LABELS[inv.siklusSewa]}
                         </p>
+                        <p className="text-[12px] mt-1 tabular-nums" style={{ color: "var(--text-muted)" }}>
+                          {inv.invoiceNumber} · Jatuh tempo {formatDateID(inv.jatuhTempo)}
+                        </p>
+                        {inv.receipt && (
+                          <p className="text-[12px] mt-1" style={{ color: "var(--text-muted)" }}>
+                            Dibayar {formatDateID(inv.receipt.tanggalBayar)} · {inv.receipt.metode} · Kwitansi {inv.receipt.receiptNumber}
+                          </p>
+                        )}
                       </div>
                       {renderManagedBadge(inv.status)}
                     </div>
@@ -626,6 +663,25 @@ export default function TagihanPage() {
                           >
                             <CheckCircleIcon className="w-4 h-4" />
                             <span>Catat Pembayaran</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isReadOnly}
+                            onClick={() => setEditingManagedInvoice(inv)}
+                            className="kosly-btn-outline-sm flex-1"
+                          >
+                            <EditIcon className="w-4 h-4" />
+                            <span>Ubah</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isReadOnly}
+                            onClick={() => setDeletingManagedInvoice(inv)}
+                            className="kosly-btn-outline-sm flex-1"
+                            style={{ color: "var(--status-terlambat-text)" }}
+                          >
+                            <TrashIcon className="w-4 h-4" />
+                            <span>Hapus</span>
                           </button>
                           <a
                             href={waUrl}
@@ -745,6 +801,35 @@ export default function TagihanPage() {
         key={createOpen ? "create-open" : "create-closed"}
         open={createOpen}
         onClose={() => setCreateOpen(false)}
+      />
+      <EditManagedInvoiceModal
+        key={editingManagedInvoice?.id ?? "edit-managed-closed"}
+        invoice={editingManagedInvoice}
+        onClose={() => setEditingManagedInvoice(null)}
+      />
+      <ConfirmModal
+        open={Boolean(deletingManagedInvoice)}
+        title="Hapus tagihan belum lunas?"
+        message={deletingManagedInvoice
+          ? `${deletingManagedInvoice.invoiceNumber} · Kamar ${deletingManagedInvoice.nomorKamar}. Tagihan berstatus lunas tidak dapat dihapus.`
+          : ""}
+        confirmText="Ya, Hapus Tagihan"
+        tone="danger"
+        isLoading={deletingInvoice}
+        onClose={() => {
+          if (!deletingInvoice) setDeletingManagedInvoice(null);
+        }}
+        onConfirm={async () => {
+          if (!deletingManagedInvoice) return;
+          setDeletingInvoice(true);
+          const result = await deleteManagedInvoice(deletingManagedInvoice.id);
+          setDeletingInvoice(false);
+          if (result.ok) {
+            setDeletingManagedInvoice(null);
+          } else {
+            showToast({ title: "Gagal menghapus tagihan", detail: result.error, tone: "warning" });
+          }
+        }}
       />
       <BulkGenerateInvoiceModal
         open={bulkOpen}

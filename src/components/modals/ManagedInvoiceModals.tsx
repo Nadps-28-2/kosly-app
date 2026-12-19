@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useKosly } from "@/context/KoslyContext";
 import { AVAILABLE_PERIODS } from "@/data/mockKosly";
 import {
@@ -8,7 +8,7 @@ import {
   BILLING_CYCLE_MULTIPLIER,
   formatPeriodLabel,
   formatRupiah,
-  REFERENCE_TODAY_WIB,
+  getCurrentWIBPeriod,
 } from "@/lib/format";
 import {
   BillingCycle,
@@ -17,6 +17,14 @@ import {
 } from "@/types/kosly";
 import { XIcon } from "@/components/Icons";
 
+function dueDateForPeriod(period: string, dueDay: number): string {
+  const [yearText, monthText] = period.split("-");
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const lastDay = new Date(year, month, 0).getDate();
+  return `${period}-${String(Math.min(lastDay, Math.max(1, dueDay))).padStart(2, "0")}`;
+}
+
 export function CreateManagedInvoiceModal({
   open,
   onClose,
@@ -24,23 +32,33 @@ export function CreateManagedInvoiceModal({
   open: boolean;
   onClose: () => void;
 }) {
-  const { tenants, rooms, createManagedInvoice, isReadOnly } = useKosly();
+  const { tenants, rooms, property, createManagedInvoice, isReadOnly } = useKosly();
   const activeTenants = tenants.filter((t) => !t.tglKeluar);
   const roomMap = new Map(rooms.map((r) => [r.id, r]));
 
   const [tenantId, setTenantId] = useState(activeTenants[0]?.id ?? "");
-  const [periode, setPeriode] = useState("2026-12");
+  const [periode, setPeriode] = useState(getCurrentWIBPeriod);
   const [siklusSewa, setSiklusSewa] = useState<BillingCycle>("bulanan");
   const [biayaTambahanLabel, setBiayaTambahanLabel] = useState("");
   const [biayaTambahan, setBiayaTambahan] = useState("0");
   const [diskon, setDiskon] = useState("0");
-  const [jatuhTempo, setJatuhTempo] = useState(() => new Date().toISOString().split("T")[0]);
+  const [jatuhTempo, setJatuhTempo] = useState(() =>
+    dueDateForPeriod(
+      getCurrentWIBPeriod(),
+      activeTenants[0]?.hariJatuhTempo ?? property.tanggalJatuhTempoDefault ?? 10
+    )
+  );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const selectedTenant = activeTenants.find((t) => t.id === tenantId);
+  const dueDay = selectedTenant?.hariJatuhTempo ?? property.tanggalJatuhTempoDefault ?? 10;
+  useEffect(() => {
+    setJatuhTempo(dueDateForPeriod(periode, dueDay));
+  }, [periode, dueDay]);
+
   if (!open) return null;
 
-  const selectedTenant = activeTenants.find((t) => t.id === tenantId);
   const selectedRoom = selectedTenant
     ? roomMap.get(selectedTenant.roomId)
     : undefined;
@@ -244,6 +262,11 @@ export function CreateManagedInvoiceModal({
                 required
                 className="kosly-input tabular-nums"
               />
+              <p className="mt-1 text-[12px]" style={{ color: "var(--text-muted)" }}>
+                Acuan: {selectedTenant
+                  ? `tanggal jatuh tempo penghuni (${dueDay})`
+                  : `default Pengaturan (${dueDay})`}. Tanggal ini dapat diubah khusus untuk tagihan ini.
+              </p>
             </div>
           </div>
 
@@ -289,6 +312,122 @@ export function CreateManagedInvoiceModal({
               className="kosly-btn-primary disabled:opacity-50"
             >
               {saving ? "Menyimpan..." : "Simpan Tagihan"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+export function EditManagedInvoiceModal({
+  invoice,
+  onClose,
+}: {
+  invoice: ManagedInvoiceView | null;
+  onClose: () => void;
+}) {
+  const { updateManagedInvoice, isReadOnly } = useKosly();
+  const [periode, setPeriode] = useState(invoice?.periode ?? "");
+  const [siklusSewa, setSiklusSewa] = useState<BillingCycle>(invoice?.siklusSewa ?? "bulanan");
+  const [biayaTambahanLabel, setBiayaTambahanLabel] = useState(invoice?.biayaTambahanLabel ?? "");
+  const [biayaTambahan, setBiayaTambahan] = useState(String(invoice?.biayaTambahan ?? 0));
+  const [diskon, setDiskon] = useState(String(invoice?.diskon ?? 0));
+  const [jatuhTempo, setJatuhTempo] = useState(invoice?.jatuhTempo ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  if (!invoice) return null;
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    setSaving(true);
+    try {
+      const result = await updateManagedInvoice(invoice.id, {
+        periode,
+        siklusSewa,
+        biayaTambahanLabel: biayaTambahanLabel.trim(),
+        biayaTambahan: Math.max(0, Number(biayaTambahan) || 0),
+        diskon: Math.max(0, Number(diskon) || 0),
+        jatuhTempo,
+      });
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      style={{ backgroundColor: "rgba(4, 52, 44, 0.45)" }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-minv-title"
+    >
+      <div className="kosly-surface w-full sm:max-w-lg rounded-t-[16px] sm:rounded-[12px] max-h-[92vh] overflow-y-auto p-6">
+        <div className="flex items-start justify-between gap-4 pb-4 border-b" style={{ borderColor: "var(--border-color)" }}>
+          <div>
+            <h2 id="edit-minv-title" className="text-[20px] font-bold">Ubah Tagihan</h2>
+            <p className="text-[13px] mt-1" style={{ color: "var(--text-muted)" }}>
+              {invoice.invoiceNumber} · {invoice.namaPenghuni}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="p-2 rounded-[10px] border" style={{ borderColor: "var(--border-color)" }} aria-label="Tutup">
+            <XIcon className="w-4 h-4" />
+          </button>
+        </div>
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          {error && <p className="p-3 rounded-[10px] text-[13px]" style={{ backgroundColor: "var(--status-terlambat-bg)", color: "var(--status-terlambat-text)" }}>{error}</p>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="edit-minv-period" className="block text-[14px] font-semibold mb-1.5">Periode</label>
+              <select
+                id="edit-minv-period"
+                value={periode}
+                onChange={(event) => {
+                  const nextPeriod = event.target.value;
+                  setPeriode(nextPeriod);
+                  setJatuhTempo(dueDateForPeriod(nextPeriod, Number(jatuhTempo.slice(-2)) || 1));
+                }}
+                className="kosly-input"
+              >
+                {AVAILABLE_PERIODS.map((period) => <option key={period} value={period}>{formatPeriodLabel(period)}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="edit-minv-cycle" className="block text-[14px] font-semibold mb-1.5">Siklus sewa</label>
+              <select id="edit-minv-cycle" value={siklusSewa} onChange={(event) => setSiklusSewa(event.target.value as BillingCycle)} className="kosly-input">
+                {(Object.keys(BILLING_CYCLE_LABELS) as BillingCycle[]).map((cycle) => <option key={cycle} value={cycle}>{BILLING_CYCLE_LABELS[cycle]}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="edit-minv-extra-label" className="block text-[14px] font-semibold mb-1.5">Keterangan biaya tambahan</label>
+              <input id="edit-minv-extra-label" value={biayaTambahanLabel} onChange={(event) => setBiayaTambahanLabel(event.target.value)} className="kosly-input" maxLength={255} />
+            </div>
+            <div>
+              <label htmlFor="edit-minv-extra" className="block text-[14px] font-semibold mb-1.5">Biaya tambahan (Rp)</label>
+              <input id="edit-minv-extra" type="number" min={0} value={biayaTambahan} onChange={(event) => setBiayaTambahan(event.target.value)} className="kosly-input tabular-nums" />
+            </div>
+            <div>
+              <label htmlFor="edit-minv-discount" className="block text-[14px] font-semibold mb-1.5">Diskon (Rp)</label>
+              <input id="edit-minv-discount" type="number" min={0} value={diskon} onChange={(event) => setDiskon(event.target.value)} className="kosly-input tabular-nums" />
+            </div>
+            <div>
+              <label htmlFor="edit-minv-due" className="block text-[14px] font-semibold mb-1.5">Tanggal jatuh tempo</label>
+              <input id="edit-minv-due" type="date" value={jatuhTempo} onChange={(event) => setJatuhTempo(event.target.value)} required className="kosly-input tabular-nums" />
+              <p className="mt-1 text-[12px]" style={{ color: "var(--text-muted)" }}>Override khusus tagihan ini.</p>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={onClose} className="kosly-btn-outline">Batal</button>
+            <button type="submit" disabled={saving || isReadOnly} className="kosly-btn-primary disabled:opacity-50">
+              {saving ? "Menyimpan..." : "Simpan Perubahan"}
             </button>
           </div>
         </form>

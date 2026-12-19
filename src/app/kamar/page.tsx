@@ -39,6 +39,7 @@ export default function KamarPenghuniPage() {
     deleteRoom,
     addTenant,
     updateTenant,
+    deleteTenant,
     markTenantMovedOut,
   } = useKosly();
   const rooms = useMemo(
@@ -753,6 +754,7 @@ export default function KamarPenghuniPage() {
           roomMap={roomMap}
           onAdd={addTenant}
           onUpdate={updateTenant}
+          onDelete={deleteTenant}
           onClose={() => setTenantModalMode(null)}
         />
       )}
@@ -801,8 +803,8 @@ function RoomFormModal({
       status: RoomStatus;
       catatan?: string;
     }>
-  ) => void;
-  onDelete: (roomId: string) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDelete: (roomId: string) => Promise<{ ok: boolean; error?: string }>;
   onClose: () => void;
 }) {
   const [nomor, setNomor] = useState(room?.nomor ?? "");
@@ -815,6 +817,7 @@ function RoomFormModal({
       : null
   );
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -850,19 +853,34 @@ function RoomFormModal({
         setSaving(false);
       }
     } else if (room) {
-      onUpdate(room.id, {
+      setSaving(true);
+      try {
+        const result = await onUpdate(room.id, {
         nomor: trimmedNomor,
         harga: parsedHarga,
         status: hasActiveTenant ? "terisi" : status,
         catatan: catatan.trim(),
       });
-      onClose();
+        if (!result.ok) {
+          setError(result.error ?? "Gagal memperbarui kamar.");
+          return;
+        }
+        onClose();
+      } finally {
+        setSaving(false);
+      }
     }
   };
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     if (!room) return;
-    const res = onDelete(room.id);
+    setSaving(true);
+    let res;
+    try {
+      res = await onDelete(room.id);
+    } finally {
+      setSaving(false);
+    }
     if (!res.ok) {
       setError(res.error ?? "Kamar tidak dapat dihapus.");
       return;
@@ -980,7 +998,7 @@ function RoomFormModal({
             {mode === "edit" && !hasActiveTenant ? (
               <button
                 type="button"
-                onClick={handleDelete}
+                onClick={() => setConfirmDelete(true)}
                 className="kosly-btn-outline"
                 style={{ color: "var(--status-terlambat-text)" }}
               >
@@ -999,6 +1017,21 @@ function RoomFormModal({
               </button>
             </div>
           </div>
+          {confirmDelete && room && (
+            <div className="sm:col-span-2 rounded-[10px] border p-3 space-y-3" style={{ borderColor: "var(--status-terlambat-border)" }}>
+              <p className="text-[13px]" style={{ color: "var(--status-terlambat-text)" }}>
+                Hapus kamar {room.nomor}? Penghapusan akan ditolak jika kamar masih memiliki penghuni atau riwayat tagihan/perawatan.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setConfirmDelete(false)} className="kosly-btn-outline">
+                  Batal
+                </button>
+                <button type="button" onClick={handleDelete} disabled={saving} className="kosly-btn-primary disabled:opacity-50" style={{ backgroundColor: "var(--status-terlambat-text)" }}>
+                  {saving ? "Menghapus..." : "Ya, Hapus Kamar"}
+                </button>
+              </div>
+            </div>
+          )}
         </form>
       </div>
     </div>
@@ -1014,6 +1047,7 @@ function TenantFormModal({
   roomMap,
   onAdd,
   onUpdate,
+  onDelete,
   onClose,
 }: {
   mode: "add" | "edit";
@@ -1040,7 +1074,8 @@ function TenantFormModal({
       hariJatuhTempo: number;
       catatan?: string;
     }>
-  ) => void;
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDelete: (tenantId: string) => Promise<{ ok: boolean; error?: string }>;
   onClose: () => void;
 }) {
   const [roomId, setRoomId] = useState(
@@ -1058,6 +1093,7 @@ function TenantFormModal({
   const [buatTagihanAwal, setBuatTagihanAwal] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1076,7 +1112,7 @@ function TenantFormModal({
     }
 
     const parsedDue = Number(hariJatuhTempo);
-    if (isNaN(parsedDue) || parsedDue < 1 || parsedDue > 31) {
+    if (!Number.isInteger(parsedDue) || parsedDue < 1 || parsedDue > 31) {
       setError("Tanggal jatuh tempo harus di antara tanggal 1 sampai 31.");
       return;
     }
@@ -1089,7 +1125,7 @@ function TenantFormModal({
           nama: trimmedNama,
           noWa: trimmedNoWa,
           tglMasuk,
-          hariJatuhTempo: defaultDueDay,
+          hariJatuhTempo: parsedDue,
           catatan: catatan.trim(),
           buatTagihanAwal,
         });
@@ -1102,14 +1138,39 @@ function TenantFormModal({
         setSaving(false);
       }
     } else if (tenant) {
-      onUpdate(tenant.id, {
-        nama: trimmedNama,
-        noWa: trimmedNoWa,
-        tglMasuk,
-        hariJatuhTempo: parsedDue,
-        catatan: catatan.trim(),
-      });
+      setSaving(true);
+      try {
+        const result = await onUpdate(tenant.id, {
+          nama: trimmedNama,
+          noWa: trimmedNoWa,
+          tglMasuk,
+          hariJatuhTempo: parsedDue,
+          catatan: catatan.trim(),
+        });
+        if (!result.ok) {
+          setError(result.error ?? "Gagal memperbarui penghuni.");
+          return;
+        }
+        onClose();
+      } finally {
+        setSaving(false);
+      }
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!tenant) return;
+    setSaving(true);
+    try {
+      const result = await onDelete(tenant.id);
+      if (!result.ok) {
+        setError(result.error ?? "Penghuni tidak dapat dihapus.");
+        setConfirmDelete(false);
+        return;
+      }
       onClose();
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -1236,21 +1297,6 @@ function TenantFormModal({
                 />
               </div>
 
-              <div>
-                <label htmlFor="tenant-due" className="block text-[14px] font-semibold mb-1.5">
-                  Tanggal jatuh tempo (1–31)
-                </label>
-                <input
-                  id="tenant-due"
-                  type="number"
-                  min={1}
-                  max={31}
-                  value={hariJatuhTempo}
-                  onChange={(e) => setHariJatuhTempo(e.target.value)}
-                  required
-                  className="kosly-input tabular-nums"
-                />
-              </div>
             </div>
           ) : (
             <div>
@@ -1268,6 +1314,26 @@ function TenantFormModal({
             </div>
           )}
 
+          <div>
+            <label htmlFor="tenant-due" className="block text-[14px] font-semibold mb-1.5">
+              Jatuh tempo bulanan (tanggal 1–31)
+            </label>
+            <input
+              id="tenant-due"
+              type="number"
+              min={1}
+              max={31}
+              value={hariJatuhTempo}
+              onChange={(e) => setHariJatuhTempo(e.target.value)}
+              required
+              className="kosly-input tabular-nums"
+            />
+            <p className="mt-1 text-[12px]" style={{ color: "var(--text-muted)" }}>
+              {tenant
+                ? `Acuan dari tanggal jatuh tempo penghuni ini (${tenant.hariJatuhTempo}); perubahan berlaku untuk tagihan berikutnya.`
+                : `Acuan awal dari Pengaturan (tanggal ${defaultDueDay}); Anda dapat mengubahnya khusus untuk penghuni ini.`}
+            </p>
+          </div>
           <div>
             <label htmlFor="tenant-catatan" className="block text-[14px] font-semibold mb-1.5">
               Catatan (opsional)
@@ -1294,7 +1360,36 @@ function TenantFormModal({
             </label>
           )}
 
-          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
+          {confirmDelete && tenant && (
+            <div className="rounded-[10px] border p-3 space-y-2" style={{ borderColor: "var(--status-terlambat-border)" }}>
+              <p className="text-[13px]" style={{ color: "var(--status-terlambat-text)" }}>
+                Hapus penghuni {tenant.nama}? Jika ada riwayat tagihan, penghapusan akan ditolak. Gunakan “Tandai keluar” untuk mempertahankan riwayat.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setConfirmDelete(false)} className="kosly-btn-outline">
+                  Batal
+                </button>
+                <button type="button" onClick={handleDelete} disabled={saving} className="kosly-btn-primary disabled:opacity-50" style={{ backgroundColor: "var(--status-terlambat-text)" }}>
+                  {saving ? "Menghapus..." : "Ya, Hapus Penghuni"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-2 pt-2">
+            {mode === "edit" && tenant ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                disabled={saving}
+                className="kosly-btn-outline"
+                style={{ color: "var(--status-terlambat-text)" }}
+              >
+                <TrashIcon className="w-4 h-4" />
+                <span>Hapus Penghuni</span>
+              </button>
+            ) : <span />}
+            <div className="flex flex-col-reverse sm:flex-row gap-2">
             <button type="button" onClick={onClose} className="kosly-btn-outline">
               Batal
             </button>
@@ -1305,6 +1400,7 @@ function TenantFormModal({
             >
               {mode === "add" ? "Simpan Penghuni" : "Simpan Perubahan"}
             </button>
+            </div>
           </div>
         </form>
       </div>

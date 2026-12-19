@@ -114,6 +114,24 @@ interface ManagedInvoicePayload {
   jatuhTempo: string;
 }
 
+function dateForPeriodOnDay(period: string, day: number): string {
+  const [yearText, monthText] = period.split("-");
+  const year = Number(yearText);
+  const month = Number(monthText);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+    return "";
+  }
+  const dayInMonth = new Date(year, month, 0).getDate();
+  return `${yearText}-${monthText}-${String(Math.min(dayInMonth, Math.max(1, day))).padStart(2, "0")}`;
+}
+
+type ManagedInvoiceUpdatePayload = Partial<
+  Pick<
+    ManagedInvoice,
+    "periode" | "siklusSewa" | "biayaTambahanLabel" | "biayaTambahan" | "diskon" | "jatuhTempo"
+  >
+>;
+
 interface PersistedKoslyState {
   account: KosAccount;
   property: KosProperty;
@@ -168,24 +186,25 @@ interface KoslyContextValue {
   ) => void;
   updateWhatsAppTemplate: (template: string) => void;
   addRoom: (payload: RoomPayload) => Promise<{ ok: boolean; error?: string }>;
-  updateRoom: (roomId: string, payload: Partial<RoomPayload>) => Promise<void>;
-  deleteRoom: (roomId: string) => { ok: boolean; error?: string };
+  updateRoom: (roomId: string, payload: Partial<RoomPayload>) => Promise<SaveResult>;
+  deleteRoom: (roomId: string) => Promise<SaveResult>;
   addTenant: (payload: TenantPayload) => Promise<{ ok: boolean; error?: string }>;
-  updateTenant: (tenantId: string, payload: Partial<TenantPayload>) => Promise<void>;
+  updateTenant: (tenantId: string, payload: Partial<TenantPayload>) => Promise<SaveResult>;
+  deleteTenant: (tenantId: string) => Promise<SaveResult>;
   markTenantMovedOut: (tenantId: string, tglKeluar: string) => Promise<void>;
   addMaintenanceNote: (payload: MaintenancePayload) => Promise<SaveResult>;
   updateMaintenanceNote: (
     noteId: string,
     payload: Partial<MaintenancePayload>
   ) => Promise<SaveResult>;
-  deleteMaintenanceNote: (noteId: string) => Promise<void>;
+  deleteMaintenanceNote: (noteId: string) => Promise<SaveResult>;
   updateMaintenanceStatus: (noteId: string, status: MaintenanceStatus) => Promise<void>;
   updatePropertyInfo: (
     namaKos: string,
     alamat: string,
     tanggalJatuhTempoDefault?: number,
     infoRekening?: { namaBank: string; nomorRekening: string; atasNama: string } | null
-  ) => void;
+  ) => Promise<boolean>;
   updateOwnerProfile: (namaPemilik: string, noWa: string) => void;
   updateLateFineRule: (rule: LateFineRule) => void;
   renewSubscription: (metode: string) => void;
@@ -202,6 +221,11 @@ interface KoslyContextValue {
     invoiceId: string,
     payload: { tanggalBayar: string; metode: BillingPaymentMethod }
   ) => Promise<SaveResult>;
+  updateManagedInvoice: (
+    invoiceId: string,
+    payload: ManagedInvoiceUpdatePayload
+  ) => Promise<SaveResult>;
+  deleteManagedInvoice: (invoiceId: string) => Promise<SaveResult>;
   subscriptionModalOpen: boolean;
   setSubscriptionModalOpen: (open: boolean) => void;
   refreshSubscription: () => Promise<void>;
@@ -472,6 +496,7 @@ async function requestServerRecordData(
   records: ServerRecordData;
   idMaps: ServerRecordIdMaps;
   onboarding: OnboardingChecklist | null;
+  property: Partial<KosProperty> | null;
 }> {
   const response = await fetch("/api/data", {
     method,
@@ -493,6 +518,9 @@ async function requestServerRecordData(
     onboarding: result.data.onboarding && typeof result.data.onboarding === "object"
       ? result.data.onboarding as OnboardingChecklist
       : null,
+    property: result.data.property && typeof result.data.property === "object"
+      ? result.data.property as Partial<KosProperty>
+      : null,
   };
 }
 
@@ -504,6 +532,9 @@ async function applyServerRecordPatch(patch: Record<string, unknown>) {
       ...current.data,
       ...result.records,
       onboarding: result.onboarding ?? current.data.onboarding,
+      property: result.property
+        ? { ...current.data.property, ...result.property }
+        : current.data.property,
     },
   }));
 }
@@ -1010,24 +1041,27 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateRoom = useCallback(
-    async (roomId: string, payload: Partial<RoomPayload>) => {
-      if (isReadOnly) return;
+    async (roomId: string, payload: Partial<RoomPayload>): Promise<SaveResult> => {
+      if (isReadOnly) return { ok: false, error: "Akun dalam mode baca saja (read-only)." };
       try {
         await applyServerRecordPatch({ roomId, room: payload });
         showToast({ title: "Data kamar diperbarui", tone: "success" });
+        return { ok: true };
       } catch (error) {
+        const message = error instanceof Error ? error.message : "Silakan coba lagi.";
         showToast({
           title: "Gagal memperbarui kamar",
-          detail: error instanceof Error ? error.message : "Silakan coba lagi.",
+          detail: message,
           tone: "warning",
         });
+        return { ok: false, error: message };
       }
     },
     [isReadOnly, showToast]
   );
 
   const deleteRoom = useCallback(
-    (roomId: string): { ok: boolean; error?: string } => {
+    async (roomId: string): Promise<SaveResult> => {
       if (isReadOnly) {
         return { ok: false, error: "Akun dalam mode baca saja (read-only)." };
       }
@@ -1042,18 +1076,14 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
         };
       }
       const target = rooms.find((r) => r.id === roomId);
-      updateSnapshot((prev) => ({
-        ...prev,
-        data: {
-          ...prev.data,
-          rooms: prev.data.rooms.filter((r) => r.id !== roomId),
-        },
-      }));
-      showToast({
-        title: `Kamar ${target?.nomor ?? ""} dihapus`,
-        tone: "info",
-      });
-      return { ok: true };
+      try {
+        await applyServerRecordPatch({ deleteRoomId: roomId });
+        showToast({ title: `Kamar ${target?.nomor ?? ""} dihapus`, tone: "info" });
+        return { ok: true };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Kamar gagal dihapus.";
+        return { ok: false, error: message };
+      }
     },
     [isReadOnly, rooms, tenants, showToast]
   );
@@ -1084,13 +1114,12 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
         nama: payload.nama.trim(),
         noWa: payload.noWa.trim(),
         tglMasuk: payload.tglMasuk,
-        hariJatuhTempo: Math.min(28, Math.max(1, payload.hariJatuhTempo)),
+        hariJatuhTempo: Math.min(31, Math.max(1, payload.hariJatuhTempo)),
         tglKeluar: null,
         catatan: payload.catatan?.trim() || undefined,
       };
 
-      const dueDayStr = String(newTenant.hariJatuhTempo).padStart(2, "0");
-      const dueIso = `2026-12-${dueDayStr}`;
+      const dueIso = dateForPeriodOnDay("2026-12", newTenant.hariJatuhTempo);
       const daysUntilDue = diffCalendarDays(dueIso, REFERENCE_TODAY_WIB);
       const shouldCreateInvoice = payload.buatTagihanAwal !== false;
       const newInvoice: InvoiceRecord | null = shouldCreateInvoice
@@ -1136,17 +1165,35 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateTenant = useCallback(
-    async (tenantId: string, payload: Partial<TenantPayload>) => {
-      if (isReadOnly) return;
+    async (tenantId: string, payload: Partial<TenantPayload>): Promise<SaveResult> => {
+      if (isReadOnly) return { ok: false, error: "Akun dalam mode baca saja (read-only)." };
       try {
         await applyServerRecordPatch({ tenantId, tenant: payload });
         showToast({ title: "Data penghuni diperbarui", tone: "success" });
+        return { ok: true };
       } catch (error) {
+        const message = error instanceof Error ? error.message : "Silakan coba lagi.";
         showToast({
           title: "Gagal memperbarui penghuni",
-          detail: error instanceof Error ? error.message : "Silakan coba lagi.",
+          detail: message,
           tone: "warning",
         });
+        return { ok: false, error: message };
+      }
+    },
+    [isReadOnly, showToast]
+  );
+
+  const deleteTenant = useCallback(
+    async (tenantId: string): Promise<SaveResult> => {
+      if (isReadOnly) return { ok: false, error: "Akun dalam mode baca saja (read-only)." };
+      try {
+        await applyServerRecordPatch({ deleteTenantId: tenantId });
+        showToast({ title: "Data penghuni dihapus", tone: "info" });
+        return { ok: true };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Penghuni gagal dihapus.";
+        return { ok: false, error: message };
       }
     },
     [isReadOnly, showToast]
@@ -1255,8 +1302,8 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   );
 
   const deleteMaintenanceNote = useCallback(
-    async (noteId: string) => {
-      if (isReadOnly) return;
+    async (noteId: string): Promise<SaveResult> => {
+      if (isReadOnly) return { ok: false, error: "Akun dalam mode baca saja (read-only)." };
       const target = maintenanceNotes.find((n) => n.id === noteId);
       try {
         await applyServerRecordPatch({ deleteMaintenanceNoteId: noteId });
@@ -1265,12 +1312,12 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
           detail: target?.judul,
           tone: "info",
         });
+        return { ok: true };
       } catch (error) {
-        showToast({
-          title: "Gagal menghapus catatan perawatan",
-          detail: error instanceof Error ? error.message : "Silakan coba lagi.",
-          tone: "warning",
-        });
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : "Gagal menghapus catatan perawatan.",
+        };
       }
     },
     [isReadOnly, maintenanceNotes, showToast]
@@ -1303,34 +1350,31 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updatePropertyInfo = useCallback(
-    (
+    async (
       namaKos: string,
       alamat: string,
       tanggalJatuhTempoDefault?: number,
       infoRekening?: { namaBank: string; nomorRekening: string; atasNama: string } | null
-    ) => {
-      if (isReadOnly) return;
-      updateSnapshot((prev) => ({
-        ...prev,
-        data: {
-          ...prev.data,
+    ): Promise<boolean> => {
+      if (isReadOnly) return false;
+      try {
+        await applyServerRecordPatch({
           property: {
-            ...prev.data.property,
-            namaKos: namaKos.trim() || prev.data.property.namaKos,
+            namaKos: namaKos.trim(),
             alamat: alamat.trim(),
-            ...(tanggalJatuhTempoDefault !== undefined
-              ? { tanggalJatuhTempoDefault: Math.max(1, Math.min(31, Number(tanggalJatuhTempoDefault) || 10)) }
-              : {}),
-            ...(infoRekening !== undefined
-              ? { infoRekening }
-              : {}),
+            tanggalJatuhTempoDefault: Math.max(1, Math.min(31, Number(tanggalJatuhTempoDefault) || 10)),
+            infoRekening: infoRekening ?? null,
           },
-        },
-      }));
-      showToast({
-        title: "Identitas kos & pengaturan diperbarui",
-        tone: "success",
-      });
+        });
+        return true;
+      } catch (error) {
+        showToast({
+          title: "Gagal menyimpan pengaturan kos",
+          detail: error instanceof Error ? error.message : "Silakan coba lagi.",
+          tone: "warning",
+        });
+        return false;
+      }
     },
     [isReadOnly, showToast]
   );
@@ -1568,6 +1612,12 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
       if (!tenant) {
         return { ok: false, error: "Penghuni aktif tidak ditemukan." };
       }
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(payload.periode)) {
+        return { ok: false, error: "Periode tagihan tidak valid." };
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.jatuhTempo) || payload.jatuhTempo.slice(0, 7) !== payload.periode) {
+        return { ok: false, error: "Tanggal jatuh tempo harus berada dalam periode tagihan." };
+      }
       const room = rooms.find((r) => r.id === tenant.roomId);
       if (!room) {
         return { ok: false, error: "Kamar penghuni tidak ditemukan." };
@@ -1687,11 +1737,7 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
 
           runningSeq += 1;
           createdCount += 1;
-          const dueDay = String(Math.min(28, Math.max(1, tenant.hariJatuhTempo))).padStart(
-            2,
-            "0"
-          );
-          const jatuhTempo = `${periode}-${dueDay}`;
+          const jatuhTempo = dateForPeriodOnDay(periode, tenant.hariJatuhTempo);
           const diff = diffCalendarDays(getWIBToday(), jatuhTempo);
           const isPastDue = diff > 0;
           const hargaSewaDasar = room.harga * multiplier;
@@ -1881,6 +1927,53 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
     [isReadOnly, managedInvoices, showToast]
   );
 
+  const updateManagedInvoice = useCallback(
+    async (
+      invoiceId: string,
+      payload: ManagedInvoiceUpdatePayload
+    ): Promise<SaveResult> => {
+      if (isReadOnly) return { ok: false, error: "Akun dalam mode baca saja (read-only)." };
+      const invoice = managedInvoices.find((item) => item.id === invoiceId);
+      if (!invoice) return { ok: false, error: "Tagihan tidak ditemukan." };
+      if (invoice.receipt || invoice.status === "LUNAS") {
+        return { ok: false, error: "Tagihan lunas tidak dapat diubah." };
+      }
+      try {
+        await applyServerRecordPatch({ managedInvoiceId: invoiceId, managedInvoice: payload });
+        showToast({ title: "Tagihan diperbarui", tone: "success" });
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : "Tagihan gagal diperbarui.",
+        };
+      }
+    },
+    [isReadOnly, managedInvoices, showToast]
+  );
+
+  const deleteManagedInvoice = useCallback(
+    async (invoiceId: string): Promise<SaveResult> => {
+      if (isReadOnly) return { ok: false, error: "Akun dalam mode baca saja (read-only)." };
+      const invoice = managedInvoices.find((item) => item.id === invoiceId);
+      if (!invoice) return { ok: false, error: "Tagihan tidak ditemukan." };
+      if (invoice.receipt || invoice.status === "LUNAS") {
+        return { ok: false, error: "Tagihan lunas tidak dapat dihapus agar rekap tetap utuh." };
+      }
+      try {
+        await applyServerRecordPatch({ deleteManagedInvoiceId: invoiceId });
+        showToast({ title: "Tagihan dihapus", tone: "info" });
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : "Tagihan gagal dihapus.",
+        };
+      }
+    },
+    [isReadOnly, managedInvoices, showToast]
+  );
+
   const invoiceViews = useMemo<InvoiceView[]>(() => {
     const roomMap = new Map(rooms.map((r) => [r.id, r]));
     const tenantMap = new Map(tenants.map((t) => [t.id, t]));
@@ -2003,6 +2096,7 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
       deleteRoom,
       addTenant,
       updateTenant,
+      deleteTenant,
       markTenantMovedOut,
       addMaintenanceNote,
       updateMaintenanceNote,
@@ -2017,6 +2111,8 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
       createManagedInvoice,
       generateBulkManagedInvoices,
       markManagedInvoicePaid,
+      updateManagedInvoice,
+      deleteManagedInvoice,
       subscriptionModalOpen,
       setSubscriptionModalOpen,
       refreshSubscription,
@@ -2051,6 +2147,7 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
       deleteRoom,
       addTenant,
       updateTenant,
+      deleteTenant,
       markTenantMovedOut,
       addMaintenanceNote,
       updateMaintenanceNote,
@@ -2065,6 +2162,8 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
       createManagedInvoice,
       generateBulkManagedInvoices,
       markManagedInvoicePaid,
+      updateManagedInvoice,
+      deleteManagedInvoice,
       subscriptionModalOpen,
       setSubscriptionModalOpen,
       refreshSubscription,

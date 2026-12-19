@@ -60,6 +60,12 @@ export default function RekapPage() {
       .filter((inv) => inv.periode === selectedPeriod)
       .sort((a, b) => a.nomorKamar.localeCompare(b.nomorKamar));
   }, [managedInvoiceViews, selectedPeriod]);
+  const allInvoices = useMemo(
+    () => [...managedInvoiceViews].sort((a, b) =>
+      a.periode.localeCompare(b.periode) || a.nomorKamar.localeCompare(b.nomorKamar)
+    ),
+    [managedInvoiceViews]
+  );
 
   const filteredInvoices = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -98,7 +104,8 @@ export default function RekapPage() {
     };
   }, [periodInvoices]);
 
-  const handleExportPeriodCsv = () => {
+  const handleExportCsv = (allHistory = false) => {
+    const exportInvoices = allHistory ? allInvoices : periodInvoices;
     const headers = [
       "No. Invoice",
       "Periode",
@@ -118,7 +125,7 @@ export default function RekapPage() {
       "Metode Bayar",
       "No. Kwitansi",
     ];
-    const rows = periodInvoices.map((inv) => [
+    const rows = exportInvoices.map((inv) => [
       inv.invoiceNumber,
       formatPeriodLabel(inv.periode),
       BILLING_CYCLE_LABELS[inv.siklusSewa],
@@ -141,20 +148,20 @@ export default function RekapPage() {
       inv.receipt?.metode ?? "-",
       inv.receipt?.receiptNumber ?? "-",
     ]);
-    const totalSewa = periodInvoices.reduce((sum, inv) => sum + inv.hargaSewaDasar, 0);
-    const totalExtra = periodInvoices.reduce((sum, inv) => sum + inv.biayaTambahan, 0);
-    const totalDiskon = periodInvoices.reduce((sum, inv) => sum + inv.diskon, 0);
-    const totalDenda = periodInvoices.reduce((sum, inv) => sum + inv.denda, 0);
-    const totalTagihan = periodInvoices.reduce((sum, inv) => sum + inv.totalTagihan, 0);
+    const totalSewa = exportInvoices.reduce((sum, inv) => sum + inv.hargaSewaDasar, 0);
+    const totalExtra = exportInvoices.reduce((sum, inv) => sum + inv.biayaTambahan, 0);
+    const totalDiskon = exportInvoices.reduce((sum, inv) => sum + inv.diskon, 0);
+    const totalDenda = exportInvoices.reduce((sum, inv) => sum + inv.denda, 0);
+    const totalTagihan = exportInvoices.reduce((sum, inv) => sum + inv.totalTagihan, 0);
     const summaryRow = [
       "TOTAL", "", "", "", "", "", "",
       totalSewa, totalExtra, totalDiskon, totalDenda, "", totalTagihan,
       "", "", "", "",
     ];
-    downloadCsvFile(`rekap-kosly-${selectedPeriod}.csv`, [headers, ...rows, summaryRow]);
+    downloadCsvFile(`rekap-kosly-${allHistory ? "semua-riwayat" : selectedPeriod}.csv`, [headers, ...rows, summaryRow]);
     showToast({
-      title: `Rekap ${formatPeriodLabel(selectedPeriod)} diunduh (CSV)`,
-      detail: `${periodInvoices.length} baris data penghuni dan tagihan + total.`,
+      title: allHistory ? "Seluruh riwayat rekap diunduh (CSV)" : `Rekap ${formatPeriodLabel(selectedPeriod)} diunduh (CSV)`,
+      detail: `${exportInvoices.length} baris data penghuni dan tagihan + total.`,
       tone: "success",
     });
   };
@@ -187,11 +194,19 @@ export default function RekapPage() {
           </button>
           <button
             type="button"
-            onClick={handleExportPeriodCsv}
+            onClick={() => handleExportCsv(false)}
             className="kosly-btn-primary"
           >
             <DownloadIcon className="w-4 h-4" />
-            <span>Ekspor CSV</span>
+            <span>Ekspor Periode CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleExportCsv(true)}
+            className="kosly-btn-outline"
+          >
+            <FileSpreadsheetIcon className="w-4 h-4" />
+            <span>Ekspor Semua CSV</span>
           </button>
         </div>
       </div>
@@ -430,11 +445,24 @@ export default function RekapPage() {
                   <p className="text-[15px] font-bold">
                     Kamar {inv.nomorKamar} · {inv.namaPenghuni}
                   </p>
-                  <p className="text-[13px] tabular-nums" style={{ color: "var(--text-muted)" }}>
-                    {BILLING_CYCLE_LABELS[inv.siklusSewa]} ·{" "}
-                    {inv.receipt
-                      ? `Bayar ${formatDateID(inv.receipt.tanggalBayar)} (${inv.receipt.metode})`
-                      : `Jatuh tempo ${formatDateID(inv.jatuhTempo)}`}
+                  <p className="text-[12px] tabular-nums" style={{ color: "var(--text-muted)" }}>
+                    {inv.invoiceNumber} · {formatPeriodLabel(inv.periode)} · {BILLING_CYCLE_LABELS[inv.siklusSewa]}
+                  </p>
+                  <p className="text-[12px] tabular-nums" style={{ color: "var(--text-muted)" }}>
+                    Jatuh tempo {formatDateID(inv.jatuhTempo)}
+                  </p>
+                  {inv.receipt && (
+                    <p className="text-[12px] tabular-nums" style={{ color: "var(--text-muted)" }}>
+                      Dibayar {formatDateID(inv.receipt.tanggalBayar)} · {inv.receipt.metode} · Kwitansi {inv.receipt.receiptNumber}
+                    </p>
+                  )}
+                  {inv.biayaTambahan > 0 && inv.biayaTambahanLabel && (
+                    <p className="text-[12px]" style={{ color: "var(--text-muted)" }}>
+                      {inv.biayaTambahanLabel}
+                    </p>
+                  )}
+                  <p className="text-[12px] tabular-nums" style={{ color: "var(--text-muted)" }}>
+                    {inv.noWa}
                   </p>
                 </div>
                 {inv.status === "LUNAS" && (

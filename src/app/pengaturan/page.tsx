@@ -178,10 +178,10 @@ export default function PengaturanPage() {
 
   const sampleInvoice = invoiceViews[0] ?? null;
 
-  const handleSaveKosAndRules = (e: React.FormEvent) => {
+  const handleSaveKosAndRules = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isReadOnly) return;
-    updatePropertyInfo(
+    const saved = await updatePropertyInfo(
       namaKos,
       alamat,
       Math.max(1, Math.min(31, Number(tanggalJatuhTempoDefault) || 10)),
@@ -191,6 +191,7 @@ export default function PengaturanPage() {
         atasNama: atasNama.trim(),
       }
     );
+    if (!saved) return;
     updateLateFineRule({
       aktif: dendaAktif,
       jenis: dendaJenis,
