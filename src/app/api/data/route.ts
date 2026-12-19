@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getAuth } from "@/lib/auth";
 import { getDb } from "@/db";
 import {
@@ -14,10 +14,12 @@ import {
   tenants,
 } from "@/db/schema";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+import { deriveRoomStatuses } from "@/lib/room-status";
 import type {
   InvoiceRecord,
   ManagedInvoice,
   MaintenanceNote,
+  OnboardingChecklist,
   PaymentRecord,
   RoomRecord,
   TenantRecord,
@@ -95,6 +97,30 @@ function dayOfMonth(row: Record<string, unknown>): number {
     throw new RequestError("Field hariJatuhTempo harus berupa bilangan 1-31.", 400);
   }
   return value!;
+}
+
+function onboardingValue(value: unknown): OnboardingChecklist {
+  const keys: (keyof OnboardingChecklist)[] = [
+    "isiNamaKos",
+    "tambahKamar",
+    "tambahPenghuni",
+    "lihatTagihanPertama",
+    "dismissed",
+  ];
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new RequestError("Status onboarding tidak valid.", 400);
+  }
+  const record = value as Record<string, unknown>;
+  if (keys.some((key) => typeof record[key] !== "boolean")) {
+    throw new RequestError("Status onboarding tidak valid.", 400);
+  }
+  return {
+    isiNamaKos: record.isiNamaKos as boolean,
+    tambahKamar: record.tambahKamar as boolean,
+    tambahPenghuni: record.tambahPenghuni as boolean,
+    lihatTagihanPertama: record.lihatTagihanPertama as boolean,
+    dismissed: record.dismissed as boolean,
+  };
 }
 
 function relationId(
@@ -212,6 +238,37 @@ async function readSnapshot(
     .select()
     .from(maintenanceNotes)
     .where(eq(maintenanceNotes.propertyId, propertyId));
+  const roomRecords = deriveRoomStatuses(
+    roomRows.map((room) => ({
+      id: room.id,
+      nomor: room.nomor,
+      harga: Number(room.harga),
+      status: room.status as RoomRecord["status"],
+      catatan: room.catatan ?? undefined,
+    })),
+    tenantRows.map((tenant) => ({
+      id: tenant.id,
+      roomId: tenant.roomId,
+      nama: tenant.nama,
+      noWa: tenant.noWa,
+      tglMasuk: asDate(tenant.tglMasuk),
+      hariJatuhTempo: tenant.hariJatuhTempo,
+      tglKeluar: tenant.tglKeluar ? asDate(tenant.tglKeluar) : null,
+      catatan: tenant.catatan ?? undefined,
+    })),
+    maintenanceRows.map((note) => ({
+      id: note.id,
+      roomId: note.roomId,
+      lokasiLabel: note.lokasiLabel,
+      judul: note.judul,
+      deskripsi: note.deskripsi,
+      tanggalDilaporkan: asDate(note.tanggalDilaporkan),
+      status: note.status as MaintenanceNote["status"],
+      biaya: note.biaya === null ? null : Number(note.biaya),
+      fotoUrl: note.fotoUrl,
+      fotoNama: note.fotoNama,
+    }))
+  );
 
   const paymentsByInvoice = new Map<string, PaymentRecord>();
   for (const payment of paymentRows) {
@@ -227,13 +284,7 @@ async function readSnapshot(
   }
 
   return {
-    rooms: roomRows.map((room) => ({
-      id: room.id,
-      nomor: room.nomor,
-      harga: Number(room.harga),
-      status: room.status as RoomRecord["status"],
-      catatan: room.catatan ?? undefined,
-    })),
+    rooms: roomRecords,
     tenants: tenantRows.map((tenant) => ({
       id: tenant.id,
       roomId: tenant.roomId,
@@ -337,7 +388,10 @@ export async function GET(request: Request) {
     const property = await getOwnerProperty(database);
     return NextResponse.json({
       success: true,
-      data: await readSnapshot(database, property.id),
+      data: {
+        ...await readSnapshot(database, property.id),
+        onboarding: property.onboarding as OnboardingChecklist,
+      },
     });
   } catch (error) {
     return respondError(error, "GET");
@@ -371,6 +425,9 @@ export async function POST(request: Request) {
     const invoiceInput = recordList(snapshot.invoices, "invoices");
     const managedInput = recordList(snapshot.managedInvoices, "managedInvoices");
     const maintenanceInput = recordList(snapshot.maintenanceNotes, "maintenanceNotes");
+    const submittedOnboarding = snapshot.onboarding === undefined
+      ? null
+      : onboardingValue(snapshot.onboarding);
 
     const database = getDb();
     const property = await getOwnerProperty(database);
@@ -601,14 +658,223 @@ export async function POST(request: Request) {
       if (maintenanceValues.length) {
         await tx.insert(maintenanceNotes).values(maintenanceValues).onConflictDoNothing();
       }
+
+      if (submittedOnboarding) {
+        const currentOnboarding = property.onboarding as OnboardingChecklist;
+        const mergedOnboarding = {
+          isiNamaKos: currentOnboarding.isiNamaKos || submittedOnboarding.isiNamaKos,
+          tambahKamar: currentOnboarding.tambahKamar || submittedOnboarding.tambahKamar,
+          tambahPenghuni: currentOnboarding.tambahPenghuni || submittedOnboarding.tambahPenghuni,
+          lihatTagihanPertama: currentOnboarding.lihatTagihanPertama || submittedOnboarding.lihatTagihanPertama,
+          dismissed: currentOnboarding.dismissed || submittedOnboarding.dismissed,
+        };
+        await tx
+          .update(properties)
+          .set({ onboarding: mergedOnboarding })
+          .where(eq(properties.id, property.id));
+      }
     });
 
+    const [updatedProperty] = await database
+      .select()
+      .from(properties)
+      .where(eq(properties.id, property.id))
+      .limit(1);
     return NextResponse.json({
       success: true,
-      data: await readSnapshot(database, property.id),
+      data: {
+        ...await readSnapshot(database, property.id),
+        onboarding: updatedProperty.onboarding as OnboardingChecklist,
+      },
       idMaps,
     });
   } catch (error) {
     return respondError(error, "POST");
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const ip = await getClientIp(request);
+    const rateLimit = checkRateLimit(`data-patch-${ip}`, { windowMs: 60000, maxRequests: 30 });
+    if (!rateLimit.success) {
+      return NextResponse.json(
+        { success: false, error: "Terlalu banyak permintaan." },
+        { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } }
+      );
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      body = await request.json() as Record<string, unknown>;
+    } catch {
+      throw new RequestError("Isi permintaan bukan JSON yang valid.", 400);
+    }
+
+    const database = getDb();
+    const property = await getOwnerProperty(database);
+
+    if (body.onboarding !== undefined) {
+      const submitted = onboardingValue(body.onboarding);
+      const current = property.onboarding as OnboardingChecklist;
+      const onboarding = {
+        isiNamaKos: current.isiNamaKos || submitted.isiNamaKos,
+        tambahKamar: current.tambahKamar || submitted.tambahKamar,
+        tambahPenghuni: current.tambahPenghuni || submitted.tambahPenghuni,
+        lihatTagihanPertama: current.lihatTagihanPertama || submitted.lihatTagihanPertama,
+        dismissed: current.dismissed || submitted.dismissed,
+      };
+      await database
+        .update(properties)
+        .set({ onboarding })
+        .where(eq(properties.id, property.id));
+    } else if (typeof body.deleteMaintenanceNoteId === "string") {
+      const [note] = await database
+        .select({ id: maintenanceNotes.id })
+        .from(maintenanceNotes)
+        .where(and(
+          eq(maintenanceNotes.id, body.deleteMaintenanceNoteId),
+          eq(maintenanceNotes.propertyId, property.id)
+        ))
+        .limit(1);
+      if (!note) throw new RequestError("Catatan perawatan tidak ditemukan.", 404);
+      await database
+        .delete(maintenanceNotes)
+        .where(eq(maintenanceNotes.id, note.id));
+    } else if (typeof body.maintenanceNoteId === "string") {
+      const noteInput = body.maintenanceNote && typeof body.maintenanceNote === "object" && !Array.isArray(body.maintenanceNote)
+        ? body.maintenanceNote as Record<string, unknown>
+        : body;
+      const [note] = await database
+        .select()
+        .from(maintenanceNotes)
+        .where(and(
+          eq(maintenanceNotes.id, body.maintenanceNoteId),
+          eq(maintenanceNotes.propertyId, property.id)
+        ))
+        .limit(1);
+      if (!note) throw new RequestError("Catatan perawatan tidak ditemukan.", 404);
+      const update: Partial<typeof maintenanceNotes.$inferInsert> = {};
+      if (noteInput.roomId !== undefined) {
+        if (noteInput.roomId === null) {
+          update.roomId = null;
+        } else {
+          const roomId = requiredText(noteInput, "roomId", 100);
+          const [room] = await database
+            .select({ id: rooms.id, nomor: rooms.nomor })
+            .from(rooms)
+            .where(and(eq(rooms.id, roomId), eq(rooms.propertyId, property.id)))
+            .limit(1);
+          if (!room) throw new RequestError("Kamar perawatan tidak ditemukan.", 404);
+          update.roomId = room.id;
+          update.lokasiLabel = `Kamar ${room.nomor}`;
+        }
+      }
+      if (noteInput.lokasiLabel !== undefined) {
+        update.lokasiLabel = requiredText(noteInput, "lokasiLabel", 150);
+      }
+      if (noteInput.judul !== undefined) update.judul = requiredText(noteInput, "judul", 255);
+      if (noteInput.deskripsi !== undefined) update.deskripsi = requiredText(noteInput, "deskripsi", 5000);
+      if (noteInput.tanggalDilaporkan !== undefined) {
+        update.tanggalDilaporkan = dateValue(noteInput, "tanggalDilaporkan")!;
+      }
+      if (noteInput.status !== undefined) {
+        const status = requiredText(noteInput, "status", 30);
+        if (!["dilaporkan", "diproses", "selesai"].includes(status)) {
+          throw new RequestError("Status perawatan tidak valid.", 400);
+        }
+        update.status = status;
+      }
+      if (noteInput.biaya !== undefined) {
+        const biaya = numericValue(noteInput, "biaya", true);
+        update.biaya = biaya === null ? null : String(biaya);
+      }
+      if (noteInput.fotoUrl !== undefined) {
+        update.fotoUrl = optionalText(noteInput, "fotoUrl", 3_000_000);
+      }
+      if (noteInput.fotoNama !== undefined) {
+        update.fotoNama = optionalText(noteInput, "fotoNama", 255);
+      }
+      await database
+        .update(maintenanceNotes)
+        .set(update)
+        .where(eq(maintenanceNotes.id, note.id));
+    } else if (typeof body.tenantId === "string") {
+      const tenantInput = body.tenant && typeof body.tenant === "object" && !Array.isArray(body.tenant)
+        ? body.tenant as Record<string, unknown>
+        : {};
+      const [tenant] = await database
+        .select({ id: tenants.id, roomId: tenants.roomId })
+        .from(tenants)
+        .innerJoin(rooms, eq(tenants.roomId, rooms.id))
+        .where(and(
+          eq(tenants.id, body.tenantId),
+          eq(rooms.propertyId, property.id)
+        ))
+        .limit(1);
+      if (!tenant) throw new RequestError("Data penghuni tidak ditemukan.", 404);
+      const update: Partial<typeof tenants.$inferInsert> = {};
+      if (tenantInput.roomId !== undefined) {
+        const roomId = requiredText(tenantInput, "roomId", 100);
+        const [room] = await database
+          .select({ id: rooms.id })
+          .from(rooms)
+          .where(and(eq(rooms.id, roomId), eq(rooms.propertyId, property.id)))
+          .limit(1);
+        if (!room) throw new RequestError("Kamar penghuni tidak ditemukan.", 404);
+        update.roomId = room.id;
+      }
+      if (tenantInput.nama !== undefined) update.nama = requiredText(tenantInput, "nama", 150);
+      if (tenantInput.noWa !== undefined) update.noWa = requiredText(tenantInput, "noWa", 40);
+      if (tenantInput.tglMasuk !== undefined) update.tglMasuk = dateValue(tenantInput, "tglMasuk")!;
+      if (tenantInput.hariJatuhTempo !== undefined) update.hariJatuhTempo = dayOfMonth(tenantInput);
+      if (tenantInput.tglKeluar !== undefined) update.tglKeluar = dateValue(tenantInput, "tglKeluar", true);
+      if (tenantInput.catatan !== undefined) update.catatan = optionalText(tenantInput, "catatan", 2000);
+      await database
+        .update(tenants)
+        .set(update)
+        .where(eq(tenants.id, tenant.id));
+    } else if (typeof body.roomId === "string") {
+      const roomInput = body.room && typeof body.room === "object" && !Array.isArray(body.room)
+        ? body.room as Record<string, unknown>
+        : {};
+      const [room] = await database
+        .select({ id: rooms.id })
+        .from(rooms)
+        .where(and(eq(rooms.id, body.roomId), eq(rooms.propertyId, property.id)))
+        .limit(1);
+      if (!room) throw new RequestError("Data kamar tidak ditemukan.", 404);
+      const update: Partial<typeof rooms.$inferInsert> = {};
+      if (roomInput.nomor !== undefined) update.nomor = requiredText(roomInput, "nomor", 100);
+      if (roomInput.harga !== undefined) update.harga = String(numericValue(roomInput, "harga")!);
+      if (roomInput.status !== undefined) {
+        const status = requiredText(roomInput, "status", 30);
+        if (!["terisi", "kosong", "perawatan"].includes(status)) {
+          throw new RequestError("Status kamar tidak valid.", 400);
+        }
+        update.status = status;
+      }
+      if (roomInput.catatan !== undefined) update.catatan = optionalText(roomInput, "catatan", 2000);
+      if (Object.keys(update).length) {
+        await database.update(rooms).set(update).where(eq(rooms.id, room.id));
+      }
+    } else {
+      throw new RequestError("Operasi pembaruan tidak valid.", 400);
+    }
+
+    const [updatedProperty] = await database
+      .select()
+      .from(properties)
+      .where(eq(properties.id, property.id))
+      .limit(1);
+    return NextResponse.json({
+      success: true,
+      data: {
+        ...await readSnapshot(database, property.id),
+        onboarding: updatedProperty.onboarding as OnboardingChecklist,
+      },
+    });
+  } catch (error) {
+    return respondError(error, "PATCH");
   }
 }

@@ -399,7 +399,7 @@ export default function PerawatanPage() {
             if (modalMode === "add") {
               return addMaintenanceNote(payload);
             } else if (editingNote) {
-              updateMaintenanceNote(editingNote.id, payload);
+              return updateMaintenanceNote(editingNote.id, payload);
             }
             return { ok: true };
           }}

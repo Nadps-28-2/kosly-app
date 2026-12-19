@@ -52,6 +52,7 @@ import {
   TenantRecord,
 } from "@/types/kosly";
 import { useSession, signOut as betterAuthSignOut } from "@/lib/auth-client";
+import { deriveRoomStatuses } from "@/lib/room-status";
 
 export type ThemeMode = "light" | "dark";
 
@@ -157,8 +158,8 @@ interface KoslyContextValue {
   subscriptionPayments: SubscriptionPaymentRecord[];
   adminAccounts: AdminAccountEntry[];
   onboarding: OnboardingChecklist;
-  completeOnboardingTagihan: () => void;
-  dismissOnboarding: () => void;
+  completeOnboardingTagihan: () => Promise<void>;
+  dismissOnboarding: () => Promise<void>;
   markAsPaid: (invoiceId: string, payload: MarkPaidPayload) => Promise<SaveResult>;
   cancelPaidStatus: (invoiceId: string) => void;
   updateInvoiceAdjustment: (
@@ -167,18 +168,18 @@ interface KoslyContextValue {
   ) => void;
   updateWhatsAppTemplate: (template: string) => void;
   addRoom: (payload: RoomPayload) => Promise<{ ok: boolean; error?: string }>;
-  updateRoom: (roomId: string, payload: Partial<RoomPayload>) => void;
+  updateRoom: (roomId: string, payload: Partial<RoomPayload>) => Promise<void>;
   deleteRoom: (roomId: string) => { ok: boolean; error?: string };
   addTenant: (payload: TenantPayload) => Promise<{ ok: boolean; error?: string }>;
-  updateTenant: (tenantId: string, payload: Partial<TenantPayload>) => void;
-  markTenantMovedOut: (tenantId: string, tglKeluar: string) => void;
+  updateTenant: (tenantId: string, payload: Partial<TenantPayload>) => Promise<void>;
+  markTenantMovedOut: (tenantId: string, tglKeluar: string) => Promise<void>;
   addMaintenanceNote: (payload: MaintenancePayload) => Promise<SaveResult>;
   updateMaintenanceNote: (
     noteId: string,
     payload: Partial<MaintenancePayload>
-  ) => void;
-  deleteMaintenanceNote: (noteId: string) => void;
-  updateMaintenanceStatus: (noteId: string, status: MaintenanceStatus) => void;
+  ) => Promise<SaveResult>;
+  deleteMaintenanceNote: (noteId: string) => Promise<void>;
+  updateMaintenanceStatus: (noteId: string, status: MaintenanceStatus) => Promise<void>;
   updatePropertyInfo: (
     namaKos: string,
     alamat: string,
@@ -301,27 +302,7 @@ function recalculateRoomStatuses(
   tenants: TenantRecord[],
   maintenanceNotes: MaintenanceNote[]
 ): RoomRecord[] {
-  const activeTenantsMap = new Map<string, boolean>();
-  tenants.forEach((t) => {
-    if (!t.tglKeluar) activeTenantsMap.set(t.roomId, true);
-  });
-
-  const activeMaintMap = new Map<string, boolean>();
-  maintenanceNotes.forEach((n) => {
-    if (n.roomId && n.status !== "selesai") {
-      activeMaintMap.set(n.roomId, true);
-    }
-  });
-
-  return rooms.map((r) => {
-    if (activeMaintMap.has(r.id)) {
-      return { ...r, status: "perawatan" };
-    }
-    if (activeTenantsMap.has(r.id)) {
-      return { ...r, status: "terisi" };
-    }
-    return { ...r, status: "kosong" };
-  });
+  return deriveRoomStatuses(rooms, tenants, maintenanceNotes);
 }
 
 function readClientSnapshot(): StoreSnapshot {
@@ -484,14 +465,23 @@ function mergeServerRecordData(
 }
 
 async function requestServerRecordData(
-  method: "GET" | "POST",
-  data?: PersistedKoslyState
-): Promise<{ records: ServerRecordData; idMaps: ServerRecordIdMaps }> {
+  method: "GET" | "POST" | "PATCH",
+  data?: PersistedKoslyState,
+  patch?: Record<string, unknown>
+): Promise<{
+  records: ServerRecordData;
+  idMaps: ServerRecordIdMaps;
+  onboarding: OnboardingChecklist | null;
+}> {
   const response = await fetch("/api/data", {
     method,
     cache: "no-store",
-    headers: method === "POST" ? { "Content-Type": "application/json" } : undefined,
-    body: method === "POST" ? JSON.stringify({ data }) : undefined,
+    headers: method !== "GET" ? { "Content-Type": "application/json" } : undefined,
+    body: method === "POST"
+      ? JSON.stringify({ data })
+      : method === "PATCH"
+        ? JSON.stringify(patch)
+        : undefined,
   });
   const result = await response.json().catch(() => null);
   if (!response.ok || !result?.success) {
@@ -500,7 +490,22 @@ async function requestServerRecordData(
   return {
     records: getServerRecordData(result.data),
     idMaps: result.idMaps && typeof result.idMaps === "object" ? result.idMaps : {},
+    onboarding: result.data.onboarding && typeof result.data.onboarding === "object"
+      ? result.data.onboarding as OnboardingChecklist
+      : null,
   };
+}
+
+async function applyServerRecordPatch(patch: Record<string, unknown>) {
+  const result = await requestServerRecordData("PATCH", undefined, patch);
+  updateSnapshot((current) => ({
+    ...current,
+    data: {
+      ...current.data,
+      ...result.records,
+      onboarding: result.onboarding ?? current.data.onboarding,
+    },
+  }));
 }
 
 async function saveSnapshotToServer(
@@ -510,13 +515,13 @@ async function saveSnapshotToServer(
   try {
     const response = await requestServerRecordData("POST", candidate.data);
     const remappedCandidate = remapServerRecordIds(candidate.data, response.idMaps);
-    const records = mergeServerRecordData(remappedCandidate, response.records);
+    const records = mergeServerRecordData(response.records, remappedCandidate);
     updateSnapshot((current) => ({
       ...current,
       data: {
         ...current.data,
         ...records,
-        onboarding: candidate.data.onboarding,
+        onboarding: response.onboarding ?? candidate.data.onboarding,
       },
     }));
     return { ok: true };
@@ -542,14 +547,18 @@ async function syncServerRecordData(): Promise<void> {
   if (hasLocalRecords) {
     const migrationResponse = await requestServerRecordData("POST", localData);
     records = mergeServerRecordData(
-      remapServerRecordIds(localData, migrationResponse.idMaps),
-      migrationResponse.records
+      migrationResponse.records,
+      remapServerRecordIds(localData, migrationResponse.idMaps)
     );
   }
 
   updateSnapshot((current) => ({
     ...current,
-    data: { ...current.data, ...records },
+    data: {
+      ...current.data,
+      ...records,
+      onboarding: remoteResponse.onboarding ?? current.data.onboarding,
+    },
   }));
 }
 
@@ -784,34 +793,35 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const completeOnboardingTagihan = useCallback(() => {
-    updateSnapshot((prev) => {
-      if (prev.data.onboarding.lihatTagihanPertama) return prev;
-      return {
-        ...prev,
-        data: {
-          ...prev.data,
-          onboarding: {
-            ...prev.data.onboarding,
-            lihatTagihanPertama: true,
-          },
-        },
-      };
-    });
-  }, []);
+  const completeOnboardingTagihan = useCallback(async () => {
+    const onboarding = readClientSnapshot().data.onboarding;
+    if (onboarding.lihatTagihanPertama) return;
+    try {
+      await applyServerRecordPatch({
+        onboarding: { ...onboarding, lihatTagihanPertama: true },
+      });
+    } catch (error) {
+      showToast({
+        title: "Progres onboarding gagal disimpan",
+        detail: error instanceof Error ? error.message : "Silakan coba lagi.",
+        tone: "warning",
+      });
+    }
+  }, [showToast]);
 
-  const dismissOnboarding = useCallback(() => {
-    updateSnapshot((prev) => ({
-      ...prev,
-      data: {
-        ...prev.data,
-        onboarding: {
-          ...prev.data.onboarding,
-          dismissed: true,
-        },
-      },
-    }));
-  }, []);
+  const dismissOnboarding = useCallback(async () => {
+    const onboarding = readClientSnapshot().data.onboarding;
+    if (onboarding.dismissed) return;
+    try {
+      await applyServerRecordPatch({ onboarding: { ...onboarding, dismissed: true } });
+    } catch (error) {
+      showToast({
+        title: "Progres onboarding gagal disimpan",
+        detail: error instanceof Error ? error.message : "Silakan coba lagi.",
+        tone: "warning",
+      });
+    }
+  }, [showToast]);
 
 
 
@@ -1000,37 +1010,18 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateRoom = useCallback(
-    (roomId: string, payload: Partial<RoomPayload>) => {
+    async (roomId: string, payload: Partial<RoomPayload>) => {
       if (isReadOnly) return;
-      updateSnapshot((prev) => ({
-        ...prev,
-        data: {
-          ...prev.data,
-          rooms: prev.data.rooms.map((r) =>
-            r.id === roomId
-              ? {
-                  ...r,
-                  ...(payload.nomor !== undefined
-                    ? { nomor: payload.nomor.trim() }
-                    : {}),
-                  ...(payload.harga !== undefined
-                    ? { harga: Math.max(0, payload.harga) }
-                    : {}),
-                  ...(payload.status !== undefined
-                    ? { status: payload.status }
-                    : {}),
-                  ...(payload.catatan !== undefined
-                    ? { catatan: payload.catatan.trim() || undefined }
-                    : {}),
-                }
-              : r
-          ),
-        },
-      }));
-      showToast({
-        title: "Data kamar diperbarui",
-        tone: "success",
-      });
+      try {
+        await applyServerRecordPatch({ roomId, room: payload });
+        showToast({ title: "Data kamar diperbarui", tone: "success" });
+      } catch (error) {
+        showToast({
+          title: "Gagal memperbarui kamar",
+          detail: error instanceof Error ? error.message : "Silakan coba lagi.",
+          tone: "warning",
+        });
+      }
     },
     [isReadOnly, showToast]
   );
@@ -1145,74 +1136,41 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateTenant = useCallback(
-    (tenantId: string, payload: Partial<TenantPayload>) => {
+    async (tenantId: string, payload: Partial<TenantPayload>) => {
       if (isReadOnly) return;
-      updateSnapshot((prev) => ({
-        ...prev,
-        data: {
-          ...prev.data,
-          tenants: prev.data.tenants.map((t) =>
-            t.id === tenantId
-              ? {
-                  ...t,
-                  ...(payload.nama !== undefined
-                    ? { nama: payload.nama.trim() }
-                    : {}),
-                  ...(payload.noWa !== undefined
-                    ? { noWa: payload.noWa.trim() }
-                    : {}),
-                  ...(payload.tglMasuk !== undefined
-                    ? { tglMasuk: payload.tglMasuk }
-                    : {}),
-                  ...(payload.hariJatuhTempo !== undefined
-                    ? {
-                        hariJatuhTempo: Math.min(
-                          28,
-                          Math.max(1, payload.hariJatuhTempo)
-                        ),
-                      }
-                    : {}),
-                  ...(payload.catatan !== undefined
-                    ? { catatan: payload.catatan.trim() || undefined }
-                    : {}),
-                }
-              : t
-          ),
-        },
-      }));
-      showToast({ title: "Data penghuni diperbarui", tone: "success" });
+      try {
+        await applyServerRecordPatch({ tenantId, tenant: payload });
+        showToast({ title: "Data penghuni diperbarui", tone: "success" });
+      } catch (error) {
+        showToast({
+          title: "Gagal memperbarui penghuni",
+          detail: error instanceof Error ? error.message : "Silakan coba lagi.",
+          tone: "warning",
+        });
+      }
     },
     [isReadOnly, showToast]
   );
 
   const markTenantMovedOut = useCallback(
-    (tenantId: string, tglKeluar: string) => {
+    async (tenantId: string, tglKeluar: string) => {
       if (isReadOnly) return;
       const target = tenants.find((t) => t.id === tenantId);
       const room = target ? rooms.find((r) => r.id === target.roomId) : undefined;
-      updateSnapshot((prev) => {
-        const nextTenants = prev.data.tenants.map((t) =>
-          t.id === tenantId ? { ...t, tglKeluar } : t
-        );
-        const nextRooms = recalculateRoomStatuses(
-          prev.data.rooms,
-          nextTenants,
-          prev.data.maintenanceNotes
-        );
-        return {
-          ...prev,
-          data: {
-            ...prev.data,
-            tenants: nextTenants,
-            rooms: nextRooms,
-          },
-        };
-      });
-      if (target) {
+      try {
+        await applyServerRecordPatch({ tenantId, tenant: { tglKeluar } });
+        if (target) {
+          showToast({
+            title: `${target.nama} ditandai keluar`,
+            detail: `Kamar ${room?.nomor ?? ""} kini berstatus disesuaikan dengan kondisi pemeliharaan/kosong dan riwayat tetap tersimpan.`,
+            tone: "info",
+          });
+        }
+      } catch (error) {
         showToast({
-          title: `${target.nama} ditandai keluar`,
-          detail: `Kamar ${room?.nomor ?? ""} kini berstatus disesuaikan dengan kondisi pemeliharaan/kosong dan riwayat tetap tersimpan.`,
-          tone: "info",
+          title: "Gagal menyimpan status penghuni",
+          detail: error instanceof Error ? error.message : "Silakan coba lagi.",
+          tone: "warning",
         });
       }
     },
@@ -1266,120 +1224,80 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateMaintenanceNote = useCallback(
-    (noteId: string, payload: Partial<MaintenancePayload>) => {
-      if (isReadOnly) return;
-      updateSnapshot((prev) => {
-        const nextNotes = prev.data.maintenanceNotes.map((n) => {
-          if (n.id !== noteId) return n;
-          const nextRoomId =
-            payload.roomId !== undefined ? payload.roomId : n.roomId;
-          const room = nextRoomId
-            ? prev.data.rooms.find((r) => r.id === nextRoomId)
-            : undefined;
-          return {
-            ...n,
-            roomId: nextRoomId,
-            lokasiLabel: room ? `Kamar ${room.nomor}` : "Area Umum",
-            ...(payload.judul !== undefined
-              ? { judul: payload.judul.trim() }
-              : {}),
-            ...(payload.deskripsi !== undefined
-              ? { deskripsi: payload.deskripsi.trim() }
-              : {}),
-            ...(payload.tanggalDilaporkan !== undefined
-              ? { tanggalDilaporkan: payload.tanggalDilaporkan }
-              : {}),
-            ...(payload.status !== undefined ? { status: payload.status } : {}),
-            ...(payload.biaya !== undefined ? { biaya: payload.biaya } : {}),
-            ...(payload.fotoUrl !== undefined
-              ? { fotoUrl: payload.fotoUrl }
-              : {}),
-            ...(payload.fotoNama !== undefined
-              ? { fotoNama: payload.fotoNama }
-              : {}),
-          };
+    async (noteId: string, payload: Partial<MaintenancePayload>): Promise<SaveResult> => {
+      if (isReadOnly) return { ok: false, error: "Akun dalam mode baca saja (read-only)." };
+      const roomId = payload.roomId;
+      const room = roomId ? rooms.find((item) => item.id === roomId) : undefined;
+      const notePayload = {
+        ...payload,
+        ...(roomId !== undefined
+          ? { lokasiLabel: room ? `Kamar ${room.nomor}` : "Area Umum" }
+          : {}),
+      };
+      try {
+        await applyServerRecordPatch({
+          maintenanceNoteId: noteId,
+          maintenanceNote: notePayload,
         });
-        const nextRooms = recalculateRoomStatuses(
-          prev.data.rooms,
-          prev.data.tenants,
-          nextNotes
-        );
-        return {
-          ...prev,
-          data: {
-            ...prev.data,
-            maintenanceNotes: nextNotes,
-            rooms: nextRooms,
-          },
-        };
-      });
-      showToast({ title: "Catatan perawatan diperbarui", tone: "success" });
+        showToast({ title: "Catatan perawatan diperbarui", tone: "success" });
+        return { ok: true };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Silakan coba lagi.";
+        showToast({
+          title: "Gagal memperbarui catatan perawatan",
+          detail: message,
+          tone: "warning",
+        });
+        return { ok: false, error: message };
+      }
     },
-    [isReadOnly, showToast]
+    [isReadOnly, rooms, showToast]
   );
 
   const deleteMaintenanceNote = useCallback(
-    (noteId: string) => {
+    async (noteId: string) => {
       if (isReadOnly) return;
       const target = maintenanceNotes.find((n) => n.id === noteId);
-      updateSnapshot((prev) => {
-        const nextNotes = prev.data.maintenanceNotes.filter(
-          (n) => n.id !== noteId
-        );
-        const nextRooms = recalculateRoomStatuses(
-          prev.data.rooms,
-          prev.data.tenants,
-          nextNotes
-        );
-        return {
-          ...prev,
-          data: {
-            ...prev.data,
-            maintenanceNotes: nextNotes,
-            rooms: nextRooms,
-          },
-        };
-      });
-      showToast({
-        title: "Catatan perawatan dihapus",
-        detail: target?.judul,
-        tone: "info",
-      });
+      try {
+        await applyServerRecordPatch({ deleteMaintenanceNoteId: noteId });
+        showToast({
+          title: "Catatan perawatan dihapus",
+          detail: target?.judul,
+          tone: "info",
+        });
+      } catch (error) {
+        showToast({
+          title: "Gagal menghapus catatan perawatan",
+          detail: error instanceof Error ? error.message : "Silakan coba lagi.",
+          tone: "warning",
+        });
+      }
     },
     [isReadOnly, maintenanceNotes, showToast]
   );
 
   const updateMaintenanceStatus = useCallback(
-    (noteId: string, status: MaintenanceStatus) => {
+    async (noteId: string, status: MaintenanceStatus) => {
       if (isReadOnly) return;
-      updateSnapshot((prev) => {
-        const nextNotes = prev.data.maintenanceNotes.map((n) =>
-          n.id === noteId ? { ...n, status } : n
-        );
-        const nextRooms = recalculateRoomStatuses(
-          prev.data.rooms,
-          prev.data.tenants,
-          nextNotes
-        );
-        return {
-          ...prev,
-          data: {
-            ...prev.data,
-            maintenanceNotes: nextNotes,
-            rooms: nextRooms,
-          },
-        };
-      });
       const statusLabel =
         status === "dilaporkan"
           ? "Dilaporkan"
           : status === "diproses"
             ? "Diproses"
             : "Selesai";
-      showToast({
-        title: `Status perawatan diubah menjadi ${statusLabel}`,
-        tone: "success",
-      });
+      try {
+        await applyServerRecordPatch({ maintenanceNoteId: noteId, status });
+        showToast({
+          title: `Status perawatan diubah menjadi ${statusLabel}`,
+          tone: "success",
+        });
+      } catch (error) {
+        showToast({
+          title: "Gagal menyimpan status perawatan",
+          detail: error instanceof Error ? error.message : "Silakan coba lagi.",
+          tone: "warning",
+        });
+      }
     },
     [isReadOnly, showToast]
   );

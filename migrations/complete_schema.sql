@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS public.properties (
     account_id UUID NOT NULL REFERENCES public.accounts(id) ON DELETE CASCADE,
     nama_kos TEXT NOT NULL,
     alamat TEXT NOT NULL,
+    onboarding JSONB NOT NULL DEFAULT '{"isiNamaKos": false, "tambahKamar": false, "tambahPenghuni": false, "lihatTagihanPertama": false, "dismissed": false}'::jsonb,
     aturan_denda JSONB NOT NULL DEFAULT '{"aktif": false, "jenis": "nominal_per_hari", "nilai": 10000, "mulaiSetelahHari": 3}'::jsonb,
     template_wa TEXT NOT NULL DEFAULT 'Halo Kak {nama}, tagihan sewa kamar {kamar} untuk periode {periode} sebesar {nominal} telah jatuh tempo pada {jatuh_tempo}. Mohon segera melakukan pembayaran. Terima kasih.'
 );

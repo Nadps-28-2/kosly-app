@@ -11,6 +11,7 @@ import { RoomRecord, RoomStatus, TenantRecord } from "@/types/kosly";
 import { AccountStatusBanner } from "@/components/AccountStatusBanner";
 import { StatusBadge } from "@/components/StatusBadge";
 import { SearchInput } from "@/components/SearchInput";
+import { deriveRoomStatuses } from "@/lib/room-status";
 import {
   AlertTriangleIcon,
   DoorIcon,
@@ -29,8 +30,9 @@ type TenantFilter = "aktif" | "keluar" | "semua";
 export default function KamarPenghuniPage() {
   const {
     property,
-    rooms,
+    rooms: sourceRooms,
     tenants,
+    maintenanceNotes,
     isReadOnly,
     addRoom,
     updateRoom,
@@ -39,6 +41,10 @@ export default function KamarPenghuniPage() {
     updateTenant,
     markTenantMovedOut,
   } = useKosly();
+  const rooms = useMemo(
+    () => deriveRoomStatuses(sourceRooms, tenants, maintenanceNotes),
+    [sourceRooms, tenants, maintenanceNotes]
+  );
 
   const [activeTab, setActiveTab] = useState<PageTab>("kamar");
   const [roomFilter, setRoomFilter] = useState<RoomFilter>("semua");

@@ -34,6 +34,7 @@ import {
 } from "@/components/Icons";
 import { DigitalReceiptModal } from "@/components/modals/DigitalReceiptModal";
 import { ManagedPayConfirmModal } from "@/components/modals/ManagedInvoiceModals";
+import { deriveRoomStatuses } from "@/lib/room-status";
 
 type DueFilter = "semua" | "terlambat" | "mendekati";
 type QueueSort = "mendesak" | "nominal" | "kamar";
@@ -46,9 +47,11 @@ export default function DashboardPage() {
     account: { id: "default", namaPemilik: "", noWa: "" },
     property: { namaKos: "", alamat: "", aturanDenda: { aktif: false, jenis: "tetap", nilai: 0, hariMulai: 1 }, templateWa: "" },
     rooms: [],
+    tenants: [],
+    maintenanceNotes: [],
     invoiceViews: [],
     managedInvoiceViews: [],
-    onboarding: { buatKamarPertama: true, tambahPenghuniPertama: true, aturJatuhTempoPertama: true, lihatTagihanPertama: true },
+    onboarding: { isiNamaKos: true, tambahKamar: true, tambahPenghuni: true, lihatTagihanPertama: true, dismissed: true },
     isReadOnly: false,
     dismissOnboarding: () => {},
     completeOnboardingTagihan: () => {},
@@ -57,7 +60,9 @@ export default function DashboardPage() {
   const {
     account,
     property,
-    rooms,
+    rooms: sourceRooms,
+    tenants,
+    maintenanceNotes,
     invoiceViews,
     managedInvoiceViews,
     onboarding,
@@ -65,6 +70,10 @@ export default function DashboardPage() {
     dismissOnboarding,
     completeOnboardingTagihan,
   } = koslyContext;
+  const rooms = useMemo(
+    () => deriveRoomStatuses(sourceRooms, tenants, maintenanceNotes),
+    [sourceRooms, tenants, maintenanceNotes]
+  );
 
   const [dueFilter, setDueFilter] = useState<DueFilter>("semua");
   const [queueSort, setQueueSort] = useState<QueueSort>("mendesak");

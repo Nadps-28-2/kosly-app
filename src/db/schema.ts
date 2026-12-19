@@ -68,6 +68,13 @@ export const properties = pgTable('properties', {
   namaKos: text('nama_kos').notNull(),
   alamat: text('alamat').notNull(),
   tanggalJatuhTempoDefault: integer('tanggal_jatuh_tempo_default').notNull().default(10),
+  onboarding: jsonb('onboarding').notNull().default({
+    isiNamaKos: false,
+    tambahKamar: false,
+    tambahPenghuni: false,
+    lihatTagihanPertama: false,
+    dismissed: false,
+  }),
   infoRekening: jsonb('info_rekening').notNull().default('{"namaBank": "", "nomorRekening": "", "atasNama": ""}'),
   aturanDenda: jsonb('aturan_denda').notNull().default('{"aktif": false, "jenis": "nominal_per_hari", "nilai": 10000, "mulaiSetelahHari": 3}'),
   templateWa: text('template_wa').notNull().default('Halo Kak {nama}, tagihan sewa kamar {kamar} untuk periode {periode} sebesar {nominal} telah jatuh tempo pada {jatuh_tempo}. Mohon segera melakukan pembayaran. Terima kasih.'),
