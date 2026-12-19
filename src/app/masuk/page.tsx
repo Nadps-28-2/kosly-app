@@ -94,6 +94,15 @@ export default function MasukPage() {
   React.useEffect(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
+      const resetMode = params.get("mode");
+      const resetEmail = params.get("email");
+      if (resetMode === "reset") {
+        setMode("reset");
+        if (resetEmail) setEmail(resetEmail);
+      } else if (resetMode === "otp_verify" && resetEmail) {
+        setMode("otp_verify");
+        setEmail(resetEmail);
+      }
       if (params.get("registered") === "1") {
         showToast({
           title: "Pendaftaran Berhasil",
@@ -208,6 +217,9 @@ export default function MasukPage() {
             tone: "info",
           });
           setMode("otp_verify");
+          router.replace(
+            `/masuk?mode=otp_verify&email=${encodeURIComponent(email.trim())}`
+          );
           setLoading(false);
         }
       } else if (mode === "otp_verify") {
@@ -244,6 +256,8 @@ export default function MasukPage() {
             tone: "success",
           });
           setMode("login");
+          router.replace("/masuk");
+          setEmail("");
           setPassword("");
           setOtpCode("");
           setNewPassword("");
@@ -415,6 +429,10 @@ export default function MasukPage() {
                     type="button"
                     onClick={() => {
                       setMode("reset");
+                      const resetEmail = email.trim();
+                      router.replace(
+                        `/masuk?mode=reset${resetEmail ? `&email=${encodeURIComponent(resetEmail)}` : ""}`
+                      );
                       dismissToast();
                     }}
                     className="text-[13px] font-semibold cursor-pointer bg-transparent border-0"
@@ -522,6 +540,12 @@ export default function MasukPage() {
                 type="button"
                 onClick={() => {
                   setMode("login");
+                  router.replace("/masuk");
+                  setEmail("");
+                  setPassword("");
+                  setOtpCode("");
+                  setNewPassword("");
+                  setErrorMessage("");
                   dismissToast();
                 }}
                 className="font-semibold cursor-pointer bg-transparent border-0"
