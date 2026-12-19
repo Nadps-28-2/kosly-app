@@ -23,6 +23,8 @@ export default async function proxy(request: NextRequest) {
   );
 
   const isAuthPage = pathname === "/masuk" || pathname === "/daftar";
+  const isEmailOtpVerificationPage =
+    pathname === "/daftar" && request.nextUrl.searchParams.get("step") === "otp";
 
   let hasValidSession = false;
   if (sessionCookie) {
@@ -50,7 +52,7 @@ export default async function proxy(request: NextRequest) {
       return NextResponse.redirect(redirectUrl);
     }
   } else {
-    if (isAuthPage) {
+    if (isAuthPage && !isEmailOtpVerificationPage) {
       return NextResponse.redirect(new URL("/", request.url));
     }
   }

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { getCurrentWIBPeriod } from "@/lib/format";
 import { useKosly } from "@/context/KoslyContext";
-import { useSession } from "@/lib/auth-client";
+import { isAuthPagePath, useSession } from "@/lib/auth-client";
 import { useIdleLogout } from "@/hooks/useIdleLogout";
 import { KoslyLogo } from "@/components/KoslyLogo";
 
@@ -32,7 +32,7 @@ import { ConfirmModal } from "@/components/modals/ConfirmModal";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isAuthPage = pathname === "/masuk" || pathname === "/daftar";
+  const isAuthPage = isAuthPagePath(pathname);
   const isAdminPage = pathname.startsWith("/admin");
 
   const kosly = useKosly() || {
@@ -63,10 +63,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
-  const { data: session } = useSession();
+  const { data: session, isPending: sessionLoading } = useSession();
 
   useIdleLogout({
-    enabled: !isAuthPage && Boolean(session?.user),
+    enabled: !isAuthPage && !sessionLoading && Boolean(session?.user),
+    pathname,
   });
 
   const currentPeriod = getCurrentWIBPeriod();

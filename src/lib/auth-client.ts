@@ -7,11 +7,16 @@ export const authClient = createAuthClient({
 });
 export const { signIn, signUp, useSession, signOut } = authClient;
 
-function isAuthPage() {
-  return (
-    window.location.pathname === "/masuk" ||
-    window.location.pathname === "/daftar"
+const AUTH_PAGE_PATHS = ["/masuk", "/daftar"];
+
+export function isAuthPagePath(pathname: string) {
+  return AUTH_PAGE_PATHS.some(
+    (path) => pathname === path || pathname.startsWith(`${path}/`)
   );
+}
+
+function isAuthPage() {
+  return isAuthPagePath(window.location.pathname);
 }
 
 export function handleSessionExpired() {
