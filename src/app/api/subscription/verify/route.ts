@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { getAuth } from "@/lib/auth";
 import { getDb, schema } from "@/db";
 import { accounts, subscriptionPayments } from "@/db/schema";
-import { eq, asc } from "drizzle-orm";
+import { and, eq, asc } from "drizzle-orm";
 import {
   checkMidtransTransactionStatus,
   mapMidtransTransactionStatus,
@@ -101,6 +101,12 @@ export async function reconcileAccountSubscription(
   });
 }
 
+function clientPaymentStatus(status: string): "success" | "pending" | "failed" {
+  const normalized = status.toLowerCase();
+  if (["success", "paid", "settlement", "capture", "berhasil"].includes(normalized)) return "success";
+  return normalized === "pending" ? "pending" : "failed";
+}
+
 export async function POST(request: Request) {
   try {
     const ip = await getClientIp(request);
@@ -156,6 +162,13 @@ export async function POST(request: Request) {
     let verifiedCount = 0;
     let targetPaymentStatus: "success" | "pending" | "failed" | null = null;
     for (const payment of paymentsToCheck) {
+      if (payment.status.toLowerCase() !== "pending") {
+        if (payment.midtransOrderId === targetOrderId) {
+          targetPaymentStatus = clientPaymentStatus(payment.status);
+        }
+        continue;
+      }
+
       const midtransStatus = await checkMidtransTransactionStatus(
         payment.midtransOrderId
       );
@@ -163,17 +176,33 @@ export async function POST(request: Request) {
         midtransStatus.transaction_status
       );
 
-      await database
+      const [updatedPayment] = await database
         .update(subscriptionPayments)
         .set({
           status: newStatus,
+          snapToken: newStatus === "pending" ? payment.snapToken : null,
           metode: midtransStatus.payment_type
             ? midtransStatus.payment_type.toUpperCase()
             : payment.metode,
           dibayarPada: new Date(),
         })
-        .where(eq(subscriptionPayments.id, payment.id));
+        .where(and(
+          eq(subscriptionPayments.id, payment.id),
+          eq(subscriptionPayments.status, "pending")
+        ))
+        .returning({ id: subscriptionPayments.id });
 
+      if (!updatedPayment) {
+        const [currentPayment] = await database
+          .select({ status: subscriptionPayments.status })
+          .from(subscriptionPayments)
+          .where(eq(subscriptionPayments.id, payment.id))
+          .limit(1);
+        if (payment.midtransOrderId === targetOrderId) {
+          targetPaymentStatus = clientPaymentStatus(currentPayment?.status ?? "failed");
+        }
+        continue;
+      }
       if (payment.midtransOrderId === targetOrderId) {
         targetPaymentStatus = newStatus;
       }

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import {
+  buildWhatsAppUrl,
   formatDateID,
   formatFullDateID,
   formatRupiah,
@@ -12,9 +13,13 @@ import { AccountStatusBanner } from "@/components/AccountStatusBanner";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   CheckCircleIcon,
+  WhatsAppIcon,
   WalletIcon,
   XIcon,
 } from "@/components/Icons";
+
+const MANUAL_BILLING_ONLY = process.env.NEXT_PUBLIC_MANUAL_BILLING_ONLY === "true";
+const BILLING_WHATSAPP = process.env.NEXT_PUBLIC_BILLING_WHATSAPP || "62895377259738";
 
 const PAYMENT_CHANNELS = [
   { id: "QRIS", label: "QRIS (Semua e-wallet & mobile banking)" },
@@ -46,7 +51,13 @@ declare global {
 }
 
 export default function LanggananPage() {
-  const { refreshSubscription, account: ctxAccount, subscriptionPayments: ctxPayments, showToast } = useKosly();
+  const {
+    refreshSubscription,
+    account: ctxAccount,
+    property,
+    subscriptionPayments: ctxPayments,
+    showToast,
+  } = useKosly();
   // Seed from context so the card renders immediately without a stale flash
   const [account, setAccount] = useState<any>(ctxAccount);
   const [subscriptionPayments, setSubscriptionPayments] = useState<any[]>(ctxPayments);
@@ -162,6 +173,7 @@ export default function LanggananPage() {
   };
 
   const launchSnapPayment = (orderId: string, token: string) => {
+    if (MANUAL_BILLING_ONLY) return;
     if (!window.snap) {
       showToast({
         title: "Jendela pembayaran belum siap",
@@ -193,6 +205,8 @@ export default function LanggananPage() {
       })
       .catch(() => {});
 
+    if (MANUAL_BILLING_ONLY) return;
+
     // Load Midtrans Snap script dynamically
     const isProd = process.env.NEXT_PUBLIC_MIDTRANS_IS_PRODUCTION === "true";
     const clientKey = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || "";
@@ -219,6 +233,14 @@ export default function LanggananPage() {
   };
 
   const handleCheckout = async (method: string) => {
+    if (MANUAL_BILLING_ONLY) {
+      showToast({
+        title: "Pembayaran online sedang dinonaktifkan",
+        detail: "Silakan ajukan aktivasi atau perpanjangan melalui WhatsApp Kosly.",
+        tone: "info",
+      });
+      return;
+    }
     try {
       const res = await fetch("/api/subscription/checkout", {
         method: "POST",
@@ -282,6 +304,15 @@ export default function LanggananPage() {
       });
       const result = await response.json();
       if (!response.ok || !result.success) {
+        if (result.paymentStatus === "success") {
+          await fetchStatus();
+          await refreshSubscription();
+          setPaymentNotice({
+            type: "success",
+            message: result.error || "Pembayaran sudah berhasil diverifikasi; transaksi tidak dibatalkan.",
+          });
+          return;
+        }
         setPaymentNotice({
           type: "failed",
           message: result.error || "Pembatalan belum dikonfirmasi Midtrans. Coba lagi.",
@@ -302,10 +333,20 @@ export default function LanggananPage() {
           type: "closed",
           message: "Transaksi telah kedaluwarsa. Anda dapat membuat transaksi baru.",
         });
+      } else if (result.fallback) {
+        setPaymentNotice({
+          type: "closed",
+          message: result.message || "Transaksi tidak aktif lagi di Kosly. Periksa status pembayaran sebelum checkout kembali.",
+        });
+      } else if (result.paymentStatus === "superseded") {
+        setPaymentNotice({
+          type: "closed",
+          message: result.message || "Resume transaksi dinonaktifkan di Kosly.",
+        });
       } else if (result.cancelled) {
         setPaymentNotice({
           type: "closed",
-          message: "Pembayaran berhasil dibatalkan. Anda dapat membuat transaksi baru.",
+          message: result.message || "Pembayaran berhasil dibatalkan. Anda dapat membuat transaksi baru.",
         });
       } else {
         setPaymentNotice({
@@ -325,6 +366,26 @@ export default function LanggananPage() {
   };
 
   const currentPlanObj = SUBSCRIPTION_PLANS.find((p) => p.id === selectedPlan) || SUBSCRIPTION_PLANS[0];
+  const billingMessage = [
+    "Halo Kosly, saya ingin mengajukan aktivasi atau perpanjangan langganan.",
+    `Nama kos: ${property.namaKos || "-"}`,
+    `Email pemilik: ${account.email || ctxAccount.email || "-"}`,
+    `Paket: ${currentPlanObj.name} (${currentPlanObj.duration})`,
+    `Harga paket: ${formatRupiah(currentPlanObj.price)}`,
+  ].join("\n");
+  const billingWhatsAppUrl = buildWhatsAppUrl(BILLING_WHATSAPP, billingMessage);
+
+  const manualBillingCta = (
+    <a
+      href={billingWhatsAppUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="kosly-btn-primary w-full sm:w-auto no-underline"
+    >
+      <WhatsAppIcon className="w-4 h-4" />
+      <span>Perpanjang / Aktifkan via WhatsApp</span>
+    </a>
+  );
 
   return (
     <div className="space-y-6">
@@ -335,30 +396,72 @@ export default function LanggananPage() {
             Langganan
           </h1>
           <p className="text-[14px] mt-1" style={{ color: "var(--text-muted)" }}>
-            Status paket Kosly, perpanjangan otomatis via Midtrans Sandbox/Production, dan riwayat pembayaran
+            {MANUAL_BILLING_ONLY
+              ? "Informasi status paket, masa berlaku, harga, dan pengajuan aktivasi melalui WhatsApp."
+              : "Status paket Kosly, perpanjangan otomatis via Midtrans Sandbox/Production, dan riwayat pembayaran"}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => pendingPayment?.token
-            ? launchSnapPayment(pendingPayment.orderId, pendingPayment.token)
-            : pendingPayment
-              ? undefined
-              : setSnapModalOpen(true)}
-          disabled={Boolean(pendingPayment && !pendingPayment.token)}
-          className="kosly-btn-primary w-full sm:w-auto"
-        >
-          <WalletIcon className="w-4 h-4" />
-          <span>{pendingPayment
-            ? pendingPayment.token ? "Lanjutkan Pembayaran" : "Transaksi Pending"
-            : `Perpanjang Langganan Rp${currentPlanObj.price.toLocaleString("id-ID")}`}</span>
-        </button>
+        {MANUAL_BILLING_ONLY ? manualBillingCta : (
+          <button
+            type="button"
+            onClick={() => pendingPayment?.token
+              ? launchSnapPayment(pendingPayment.orderId, pendingPayment.token)
+              : pendingPayment
+                ? undefined
+                : setSnapModalOpen(true)}
+            disabled={Boolean(pendingPayment && !pendingPayment.token)}
+            className="kosly-btn-primary w-full sm:w-auto"
+          >
+            <WalletIcon className="w-4 h-4" />
+            <span>{pendingPayment
+              ? pendingPayment.token ? "Lanjutkan Pembayaran" : "Transaksi Pending"
+              : `Perpanjang Langganan Rp${currentPlanObj.price.toLocaleString("id-ID")}`}</span>
+          </button>
+        )}
       </div>
 
       <AccountStatusBanner />
 
-      {pendingPayment && (
+      {MANUAL_BILLING_ONLY && (
+        <section className="kosly-card p-5 space-y-3">
+          <div>
+            <h2 className="text-[16px] font-bold">Pilih paket</h2>
+            <p className="text-[13px] mt-1" style={{ color: "var(--text-muted)" }}>
+              Harga paket akan disertakan dalam pesan WhatsApp.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {SUBSCRIPTION_PLANS.map((plan) => (
+              <button
+                key={plan.id}
+                type="button"
+                aria-pressed={selectedPlan === plan.id}
+                onClick={() => setSelectedPlan(plan.id)}
+                className="kosly-card p-4 text-left"
+                style={{
+                  borderColor: selectedPlan === plan.id
+                    ? "var(--brand-primary)"
+                    : "var(--border-color)",
+                  backgroundColor: selectedPlan === plan.id
+                    ? "var(--brand-soft)"
+                    : "var(--bg-surface)",
+                }}
+              >
+                <span className="block text-sm font-bold">{plan.name}</span>
+                <span className="block mt-2 text-lg font-extrabold tabular-nums">
+                  {formatRupiah(plan.price)}
+                </span>
+                <span className="block text-xs mt-1" style={{ color: "var(--text-muted)" }}>
+                  {plan.duration}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {!MANUAL_BILLING_ONLY && pendingPayment && (
         <div
           role="status"
           className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950"
@@ -396,7 +499,7 @@ export default function LanggananPage() {
         </div>
       )}
 
-      {paymentNotice && (
+      {!MANUAL_BILLING_ONLY && paymentNotice && (
         <div
           role="status"
           aria-live="polite"
@@ -440,10 +543,10 @@ export default function LanggananPage() {
           <div className="text-left sm:text-right">
             <div className="flex items-center sm:justify-end gap-2.5 flex-wrap">
               <span className="text-[16px] line-through font-semibold tabular-nums" style={{ color: "var(--text-muted)" }}>
-                Rp99.000
+                {formatRupiah(currentPlanObj.original)}
               </span>
               <span className="text-[28px] font-extrabold tabular-nums" style={{ color: "var(--brand-primary)" }}>
-                Rp79.000
+                {formatRupiah(currentPlanObj.price)}
               </span>
               <span
                 className="px-2.5 py-1 rounded-[8px] text-[12px] font-extrabold tabular-nums"
@@ -452,11 +555,11 @@ export default function LanggananPage() {
                   color: "var(--brand-secondary)",
                 }}
               >
-                Hemat Rp20.000 / bln
+                {currentPlanObj.savings}
               </span>
             </div>
             <p className="text-[13px] mt-1" style={{ color: "var(--text-muted)" }}>
-              Langganan bulanan tanpa kontrak jangka panjang
+              {currentPlanObj.duration} · harga paket pilihan
             </p>
           </div>
         </div>
@@ -491,7 +594,9 @@ export default function LanggananPage() {
               Gateway Pembayaran
             </span>
             <p className="text-[16px] font-bold">
-              Midtrans Snap (QRIS, VA Bank, E-Wallet)
+              {MANUAL_BILLING_ONLY
+                ? "Aktivasi manual melalui WhatsApp"
+                : "Midtrans Snap (QRIS, VA Bank, E-Wallet)"}
             </p>
           </div>
         </div>
@@ -520,23 +625,27 @@ export default function LanggananPage() {
 
         <div className="pt-4 border-t flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4" style={{ borderColor: "var(--border-color)" }}>
           <p className="text-[13px]" style={{ color: "var(--text-muted)" }}>
-            Perpanjangan sebelum masa aktif habis akan otomatis mengakumulasi tanggal berakhir sebelumnya.
+            {MANUAL_BILLING_ONLY
+              ? "Tim Kosly akan membantu verifikasi dan aktivasi paket melalui WhatsApp."
+              : "Perpanjangan sebelum masa aktif habis akan otomatis mengakumulasi tanggal berakhir sebelumnya."}
           </p>
-          <button
-            type="button"
-            onClick={() => pendingPayment?.token
-              ? launchSnapPayment(pendingPayment.orderId, pendingPayment.token)
-              : pendingPayment
-                ? undefined
-                : setSnapModalOpen(true)}
-            disabled={Boolean(pendingPayment && !pendingPayment.token)}
-            className="kosly-btn-primary shrink-0"
-          >
-            <WalletIcon className="w-4 h-4" />
-            <span>{pendingPayment
-              ? pendingPayment.token ? "Lanjutkan Pembayaran" : "Transaksi Pending"
-              : "Perpanjang Langganan Sekarang"}</span>
-          </button>
+          {MANUAL_BILLING_ONLY ? manualBillingCta : (
+            <button
+              type="button"
+              onClick={() => pendingPayment?.token
+                ? launchSnapPayment(pendingPayment.orderId, pendingPayment.token)
+                : pendingPayment
+                  ? undefined
+                  : setSnapModalOpen(true)}
+              disabled={Boolean(pendingPayment && !pendingPayment.token)}
+              className="kosly-btn-primary shrink-0"
+            >
+              <WalletIcon className="w-4 h-4" />
+              <span>{pendingPayment
+                ? pendingPayment.token ? "Lanjutkan Pembayaran" : "Transaksi Pending"
+                : "Perpanjang Langganan Sekarang"}</span>
+            </button>
+          )}
         </div>
       </section>
 
@@ -573,7 +682,7 @@ export default function LanggananPage() {
                     const statusLower = (sp.status || "").toLowerCase();
                     const isSuccess = ["success", "paid", "settlement", "capture", "berhasil"].includes(statusLower);
                     const isPending = statusLower === "pending";
-                    const statusLabel = statusLower === "cancelled" || statusLower === "canceled"
+                    const statusLabel = statusLower === "cancelled" || statusLower === "canceled" || statusLower === "superseded"
                       ? "Dibatalkan"
                       : statusLower === "expired"
                         ? "Kedaluwarsa"
@@ -612,7 +721,7 @@ export default function LanggananPage() {
                 const statusLower = (sp.status || "").toLowerCase();
                 const isSuccess = ["success", "paid", "settlement", "capture", "berhasil"].includes(statusLower);
                 const isPending = statusLower === "pending";
-                const statusLabel = statusLower === "cancelled" || statusLower === "canceled"
+                const statusLabel = statusLower === "cancelled" || statusLower === "canceled" || statusLower === "superseded"
                   ? "Dibatalkan"
                   : statusLower === "expired"
                     ? "Kedaluwarsa"
@@ -641,7 +750,7 @@ export default function LanggananPage() {
         )}
       </section>
 
-      {snapModalOpen && (
+      {!MANUAL_BILLING_ONLY && snapModalOpen && (
         <MidtransRenewalModal
           selectedPlan={selectedPlan}
           setSelectedPlan={setSelectedPlan}

@@ -216,6 +216,16 @@ export function isMidtransProduction() {
   return (val || "").trim().replace(/^['"]|['"]$/g, "") === "true";
 }
 
+export class MidtransApiError extends Error {
+  constructor(
+    message: string,
+    public readonly statusCode: number
+  ) {
+    super(message);
+    this.name = "MidtransApiError";
+  }
+}
+
 export async function checkMidtransTransactionStatus(orderId: string) {
   const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim().replace(/^['"]|['"]$/g, "");
   const isProd = isMidtransProduction();
@@ -240,7 +250,11 @@ export async function checkMidtransTransactionStatus(orderId: string) {
     });
 
     if (!response.ok) {
-      throw new Error(`Midtrans status API mengembalikan HTTP ${response.status}.`);
+      const body = await response.text();
+      throw new MidtransApiError(
+        `Midtrans status API mengembalikan HTTP ${response.status}: ${body}`,
+        response.status
+      );
     }
 
     const data = await response.json();
@@ -284,7 +298,10 @@ export async function cancelMidtransTransaction(orderId: string) {
       : typeof data.message === "string"
         ? data.message
         : `HTTP ${response.status}`;
-    throw new Error(`Midtrans menolak pembatalan transaksi: ${message}`);
+    throw new MidtransApiError(
+      `Midtrans menolak pembatalan transaksi: ${message}`,
+      response.status
+    );
   }
   return data;
 }

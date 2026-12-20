@@ -41,7 +41,6 @@ type QueueSort = "mendesak" | "nominal" | "kamar";
 
 export default function DashboardPage() {
   const router = useRouter();
-  const [checkingAdmin, setCheckingAdmin] = useState(true);
 
   const koslyContext = useKosly() || {
     account: { id: "default", namaPemilik: "", noWa: "" },
@@ -51,6 +50,8 @@ export default function DashboardPage() {
     maintenanceNotes: [],
     invoiceViews: [],
     managedInvoiceViews: [],
+    isDataLoading: false,
+    dataLoadError: null,
     onboarding: { isiNamaKos: true, tambahKamar: true, tambahPenghuni: true, lihatTagihanPertama: true, dismissed: true },
     isReadOnly: false,
     dismissOnboarding: () => {},
@@ -60,6 +61,8 @@ export default function DashboardPage() {
   const {
     account,
     property,
+    isDataLoading,
+    dataLoadError,
     rooms: sourceRooms,
     tenants,
     maintenanceNotes,
@@ -183,12 +186,9 @@ export default function DashboardPage() {
         const json = await res.json();
         if (json.success && json.user?.isAdmin) {
           router.replace("/admin");
-          return;
         }
-      } catch {
-        // ignore
-      } finally {
-        setCheckingAdmin(false);
+      } catch (error) {
+        console.error("Failed to check dashboard account role:", error);
       }
     }
     checkAdmin();
@@ -350,13 +350,38 @@ export default function DashboardPage() {
     } catch {}
   };
 
-  if (checkingAdmin) {
+  const hasDashboardData =
+    rooms.length > 0 ||
+    tenants.length > 0 ||
+    managedInvoiceViews.length > 0 ||
+    maintenanceNotes.length > 0;
+
+  if (dataLoadError && !hasDashboardData) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-subtle)] text-[var(--text-muted)]">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-4 border-[var(--brand-primary)] border-t-transparent rounded-full animate-spin" />
-          <p className="text-[14px] font-medium">Memeriksa sesi pengguna...</p>
+      <div className="kosly-surface p-6 text-center space-y-3" role="alert">
+        <p className="font-bold">Data dashboard gagal dimuat</p>
+        <p className="text-sm" style={{ color: "var(--text-muted)" }}>{dataLoadError}</p>
+        <button type="button" className="kosly-btn-primary" onClick={() => window.location.reload()}>
+          Muat Ulang
+        </button>
+      </div>
+    );
+  }
+
+  if (isDataLoading && !hasDashboardData) {
+    return (
+      <div className="space-y-6" aria-busy="true" aria-label="Memuat ringkasan kos">
+        <div className="kosly-surface p-6 space-y-3">
+          <div className="h-7 w-48 animate-pulse rounded bg-[var(--bg-card)]" />
+          <div className="h-4 w-64 animate-pulse rounded bg-[var(--bg-card)]" />
         </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }, (_, index) => (
+            <div key={index} className="kosly-surface h-36 animate-pulse" />
+          ))}
+        </div>
+        <div className="kosly-surface h-64 animate-pulse" />
+        <p className="sr-only">Memuat data dashboard...</p>
       </div>
     );
   }

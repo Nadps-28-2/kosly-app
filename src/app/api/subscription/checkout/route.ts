@@ -12,6 +12,17 @@ const ALLOWED_PLAN_TYPES = ["monthly", "quarterly", "yearly"] as const;
 
 export async function POST(request: Request) {
   try {
+    if (process.env.NEXT_PUBLIC_MANUAL_BILLING_ONLY === "true") {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "MANUAL_BILLING_ONLY",
+          error: "Pembayaran online sedang dinonaktifkan. Silakan hubungi Kosly melalui WhatsApp untuk aktivasi atau perpanjangan.",
+        },
+        { status: 503 }
+      );
+    }
+
     const ip = await getClientIp(request);
     const rateCheck = checkRateLimit(`subscription-checkout-${ip}`, { windowMs: 60000, maxRequests: 15 });
     if (!rateCheck.success) {

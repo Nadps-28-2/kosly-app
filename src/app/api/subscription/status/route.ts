@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { getAuth } from "@/lib/auth";
 import { getDb } from "@/db";
 import { accounts, subscriptionPayments, properties } from "@/db/schema";
-import { eq, desc } from "drizzle-orm";
+import { and, desc, eq, lte } from "drizzle-orm";
 import {
   checkMidtransTransactionStatus,
   mapMidtransTransactionStatus,
@@ -71,6 +71,7 @@ export async function GET(request: Request) {
         const mappedStatus = mapMidtransTransactionStatus(remoteStatus);
         const newStatus =
           remoteStatus === "cancel" ? "cancelled" :
+          remoteStatus === "deny" ? "cancelled" :
           remoteStatus === "expire" ? "expired" :
           mappedStatus === "pending" && p.expiresAt && p.expiresAt.getTime() <= Date.now()
             ? "expired"
@@ -86,11 +87,23 @@ export async function GET(request: Request) {
               : p.metode,
             dibayarPada: new Date(),
           })
-          .where(eq(subscriptionPayments.id, p.id));
+          .where(and(
+            eq(subscriptionPayments.id, p.id),
+            eq(subscriptionPayments.status, "pending")
+          ));
       } catch (err) {
         console.error("Error checking pending payment status:", err);
       }
     }
+
+    await database
+      .update(subscriptionPayments)
+      .set({ status: "expired", snapToken: null })
+      .where(and(
+        eq(subscriptionPayments.accountId, acc.id),
+        eq(subscriptionPayments.status, "pending"),
+        lte(subscriptionPayments.expiresAt, new Date())
+      ));
 
     // Reconcile account subscription dates and plan name
     await reconcileAccountSubscription(acc.id, database);

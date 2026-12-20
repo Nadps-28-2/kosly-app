@@ -18,6 +18,7 @@ import { deriveRoomStatuses } from "@/lib/room-status";
 import { isDueDateWithinCycle } from "@/lib/due-date";
 import type {
   InvoiceRecord,
+  LeaseDurationMonths,
   ManagedInvoice,
   MaintenanceNote,
   OnboardingChecklist,
@@ -35,10 +36,52 @@ type DataSnapshot = {
   maintenanceNotes: MaintenanceNote[];
 };
 
+type DataDelta = {
+  records: DataSnapshot;
+  deleted: Partial<Record<keyof DataSnapshot, string[]>>;
+};
+
+type RequestTimings = {
+  startedAt: number;
+  auth?: number;
+  owner?: number;
+  data?: number;
+  mutation?: number;
+};
+
 class RequestError extends Error {
   constructor(message: string, public status: number) {
     super(message);
   }
+}
+
+function emptySnapshot(): DataSnapshot {
+  return {
+    rooms: [],
+    tenants: [],
+    invoices: [],
+    managedInvoices: [],
+    payments: [],
+    maintenanceNotes: [],
+  };
+}
+
+function jsonWithTimings(
+  body: unknown,
+  timings: RequestTimings,
+  status = 200
+) {
+  const entries = [
+    timings.auth === undefined ? null : `auth;dur=${timings.auth.toFixed(1)}`,
+    timings.owner === undefined ? null : `owner;dur=${timings.owner.toFixed(1)}`,
+    timings.data === undefined ? null : `data;dur=${timings.data.toFixed(1)}`,
+    timings.mutation === undefined ? null : `mutation;dur=${timings.mutation.toFixed(1)}`,
+    `total;dur=${(performance.now() - timings.startedAt).toFixed(1)}`,
+  ].filter(Boolean);
+  return NextResponse.json(body, {
+    status,
+    headers: { "Server-Timing": entries.join(", ") },
+  });
 }
 
 function recordList(value: unknown, key: string): Record<string, unknown>[] {
@@ -98,6 +141,13 @@ function dayOfMonth(row: Record<string, unknown>): number {
     throw new RequestError("Field hariJatuhTempo harus berupa bilangan 1-31.", 400);
   }
   return value!;
+}
+
+function leaseDurationValue(value: unknown): LeaseDurationMonths {
+  if (value === undefined || value === null || value === "") return 1;
+  const months = Number(value);
+  if (months === 1 || months === 3 || months === 6 || months === 12) return months;
+  throw new RequestError("Durasi sewa harus 1, 3, 6, atau 12 bulan.", 400);
 }
 
 function onboardingValue(value: unknown): OnboardingChecklist {
@@ -187,59 +237,156 @@ function asDate(value: unknown): string {
   return String(value ?? "").slice(0, 10);
 }
 
-async function getOwnerProperty(database: ReturnType<typeof getDb>) {
+function roomRecord(room: typeof rooms.$inferSelect): RoomRecord {
+  return {
+    id: room.id,
+    nomor: room.nomor,
+    harga: Number(room.harga),
+    status: room.status as RoomRecord["status"],
+    catatan: room.catatan ?? undefined,
+  };
+}
+
+function tenantRecord(tenant: typeof tenants.$inferSelect): TenantRecord {
+  return {
+    id: tenant.id,
+    roomId: tenant.roomId,
+    nama: tenant.nama,
+    noWa: tenant.noWa,
+    tglMasuk: asDate(tenant.tglMasuk),
+    hariJatuhTempo: tenant.hariJatuhTempo,
+    durasiSewaDefault: tenant.durasiSewaDefault as LeaseDurationMonths,
+    tglKeluar: tenant.tglKeluar ? asDate(tenant.tglKeluar) : null,
+    catatan: tenant.catatan ?? undefined,
+  };
+}
+
+function managedInvoiceRecord(
+  invoice: typeof managedInvoices.$inferSelect
+): ManagedInvoice {
+  return {
+    id: invoice.id,
+    invoiceNumber: invoice.invoiceNumber,
+    tenantId: invoice.tenantId,
+    roomId: invoice.roomId,
+    periode: invoice.periode,
+    siklusSewa: invoice.siklusSewa as ManagedInvoice["siklusSewa"],
+    hargaSewaDasar: Number(invoice.hargaSewaDasar),
+    biayaTambahanLabel: invoice.biayaTambahanLabel ?? undefined,
+    biayaTambahan: Number(invoice.biayaTambahan),
+    diskon: Number(invoice.diskon),
+    denda: Math.max(
+      0,
+      Number(invoice.totalTagihan) -
+        Number(invoice.hargaSewaDasar) -
+        Number(invoice.biayaTambahan) +
+        Number(invoice.diskon)
+    ),
+    totalTagihan: Number(invoice.totalTagihan),
+    jatuhTempo: asDate(invoice.jatuhTempo),
+    status: invoice.receiptNumber
+      ? "LUNAS"
+      : invoice.status as ManagedInvoice["status"],
+    receipt: invoice.receiptNumber
+      ? {
+          receiptNumber: invoice.receiptNumber,
+          tanggalBayar: asDate(invoice.receiptTanggalBayar),
+          metode: (invoice.receiptMetode || "Tunai") as NonNullable<ManagedInvoice["receipt"]>["metode"],
+          nominalDibayar: Number(invoice.receiptNominal ?? invoice.totalTagihan),
+        }
+      : null,
+  };
+}
+
+function maintenanceRecord(
+  note: typeof maintenanceNotes.$inferSelect
+): MaintenanceNote {
+  return {
+    id: note.id,
+    roomId: note.roomId,
+    lokasiLabel: note.lokasiLabel,
+    judul: note.judul,
+    deskripsi: note.deskripsi,
+    tanggalDilaporkan: asDate(note.tanggalDilaporkan),
+    status: note.status as MaintenanceNote["status"],
+    biaya: note.biaya === null ? null : Number(note.biaya),
+    fotoUrl: note.fotoUrl,
+    fotoNama: note.fotoNama,
+  };
+}
+
+async function getOwnerProperty(
+  database: ReturnType<typeof getDb>,
+  timings?: RequestTimings
+) {
+  const authStartedAt = performance.now();
   const sessionData = await getAuth(database).api.getSession({
     headers: await headers(),
   });
+  if (timings) timings.auth = performance.now() - authStartedAt;
   if (!sessionData?.user) {
     throw new RequestError("Silakan masuk terlebih dahulu.", 401);
   }
 
-  const [account] = await database
-    .select()
+  const ownerStartedAt = performance.now();
+  const [owner] = await database
+    .select({ accountId: accounts.id, property: properties })
     .from(accounts)
+    .leftJoin(properties, eq(properties.accountId, accounts.id))
     .where(eq(accounts.ownerUserId, sessionData.user.id))
     .limit(1);
-  if (!account) throw new RequestError("Akun kos tidak ditemukan.", 404);
+  if (timings) timings.owner = performance.now() - ownerStartedAt;
+  if (!owner) throw new RequestError("Akun kos tidak ditemukan.", 404);
+  if (!owner.property) throw new RequestError("Properti kos belum dibuat.", 404);
 
-  const [property] = await database
-    .select()
-    .from(properties)
-    .where(eq(properties.accountId, account.id))
-    .limit(1);
-  if (!property) throw new RequestError("Properti kos belum dibuat.", 404);
-
-  return property;
+  return owner.property;
 }
 
 async function readSnapshot(
   database: ReturnType<typeof getDb>,
-  propertyId: string
+  propertyId: string,
+  timings?: RequestTimings
 ): Promise<DataSnapshot> {
-  const roomRows = await database
-    .select()
-    .from(rooms)
-    .where(eq(rooms.propertyId, propertyId));
-  const roomIds = roomRows.map((room) => room.id);
-  const [tenantRows, maintenanceRows] = await Promise.all([
-    roomIds.length
-      ? database.select().from(tenants).where(inArray(tenants.roomId, roomIds))
-      : Promise.resolve([]),
+  const startedAt = performance.now();
+  const [
+    roomRows,
+    tenantResults,
+    invoiceResults,
+    managedResults,
+    maintenanceRows,
+    paymentResults,
+  ] = await Promise.all([
+    database.select().from(rooms).where(eq(rooms.propertyId, propertyId)),
+    database
+      .select({ tenant: tenants })
+      .from(tenants)
+      .innerJoin(rooms, eq(tenants.roomId, rooms.id))
+      .where(eq(rooms.propertyId, propertyId)),
+    database
+      .select({ invoice: invoices })
+      .from(invoices)
+      .innerJoin(tenants, eq(invoices.tenantId, tenants.id))
+      .innerJoin(rooms, eq(tenants.roomId, rooms.id))
+      .where(eq(rooms.propertyId, propertyId)),
+    database
+      .select({ invoice: managedInvoices })
+      .from(managedInvoices)
+      .innerJoin(tenants, eq(managedInvoices.tenantId, tenants.id))
+      .innerJoin(rooms, eq(tenants.roomId, rooms.id))
+      .where(eq(rooms.propertyId, propertyId)),
     database.select().from(maintenanceNotes).where(eq(maintenanceNotes.propertyId, propertyId)),
+    database
+      .select({ payment: payments })
+      .from(payments)
+      .innerJoin(invoices, eq(payments.invoiceId, invoices.id))
+      .innerJoin(tenants, eq(invoices.tenantId, tenants.id))
+      .innerJoin(rooms, eq(tenants.roomId, rooms.id))
+      .where(eq(rooms.propertyId, propertyId)),
   ]);
-  const tenantIds = tenantRows.map((tenant) => tenant.id);
-  const [invoiceRows, managedRows] = await Promise.all([
-    tenantIds.length
-      ? database.select().from(invoices).where(inArray(invoices.tenantId, tenantIds))
-      : Promise.resolve([]),
-    tenantIds.length
-      ? database.select().from(managedInvoices).where(inArray(managedInvoices.tenantId, tenantIds))
-      : Promise.resolve([]),
-  ]);
-  const invoiceIds = invoiceRows.map((invoice) => invoice.id);
-  const paymentRows = invoiceIds.length
-    ? await database.select().from(payments).where(inArray(payments.invoiceId, invoiceIds))
-    : [];
+  const tenantRows = tenantResults.map(({ tenant }) => tenant);
+  const invoiceRows = invoiceResults.map(({ invoice }) => invoice);
+  const managedRows = managedResults.map(({ invoice }) => invoice);
+  const paymentRows = paymentResults.map(({ payment }) => payment);
   const roomRecords = deriveRoomStatuses(
     roomRows.map((room) => ({
       id: room.id,
@@ -255,6 +402,7 @@ async function readSnapshot(
       noWa: tenant.noWa,
       tglMasuk: asDate(tenant.tglMasuk),
       hariJatuhTempo: tenant.hariJatuhTempo,
+      durasiSewaDefault: tenant.durasiSewaDefault as LeaseDurationMonths,
       tglKeluar: tenant.tglKeluar ? asDate(tenant.tglKeluar) : null,
       catatan: tenant.catatan ?? undefined,
     })),
@@ -285,7 +433,7 @@ async function readSnapshot(
     });
   }
 
-  return {
+  const snapshot = {
     rooms: roomRecords,
     tenants: tenantRows.map((tenant) => ({
       id: tenant.id,
@@ -294,6 +442,7 @@ async function readSnapshot(
       noWa: tenant.noWa,
       tglMasuk: asDate(tenant.tglMasuk),
       hariJatuhTempo: tenant.hariJatuhTempo,
+      durasiSewaDefault: tenant.durasiSewaDefault as LeaseDurationMonths,
       tglKeluar: tenant.tglKeluar ? asDate(tenant.tglKeluar) : null,
       catatan: tenant.catatan ?? undefined,
     })),
@@ -359,23 +508,30 @@ async function readSnapshot(
       fotoNama: note.fotoNama,
     })),
   };
+  if (timings) timings.data = performance.now() - startedAt;
+  return snapshot;
 }
 
-function respondError(error: unknown, operation: string) {
+function respondError(
+  error: unknown,
+  operation: string,
+  timings?: RequestTimings
+) {
   if (error instanceof RequestError) {
-    return NextResponse.json(
-      { success: false, error: error.message },
-      { status: error.status }
-    );
+    const body = { success: false, error: error.message };
+    return timings
+      ? jsonWithTimings(body, timings, error.status)
+      : NextResponse.json(body, { status: error.status });
   }
   console.error(`${operation} /api/data error:`, error);
-  return NextResponse.json(
-    { success: false, error: "Terjadi kesalahan saat menyimpan atau memuat data." },
-    { status: 500 }
-  );
+  const body = { success: false, error: "Terjadi kesalahan saat menyimpan atau memuat data." };
+  return timings
+    ? jsonWithTimings(body, timings, 500)
+    : NextResponse.json(body, { status: 500 });
 }
 
 export async function GET(request: Request) {
+  const timings: RequestTimings = { startedAt: performance.now() };
   try {
     const ip = await getClientIp(request);
     const rateLimit = checkRateLimit(`data-get-${ip}`, { windowMs: 60000, maxRequests: 30 });
@@ -387,11 +543,12 @@ export async function GET(request: Request) {
     }
 
     const database = getDb();
-    const property = await getOwnerProperty(database);
-    return NextResponse.json({
+    const property = await getOwnerProperty(database, timings);
+    const records = await readSnapshot(database, property.id, timings);
+    return jsonWithTimings({
       success: true,
       data: {
-        ...await readSnapshot(database, property.id),
+        ...records,
         onboarding: property.onboarding as OnboardingChecklist,
         property: {
           namaKos: property.namaKos,
@@ -404,13 +561,14 @@ export async function GET(request: Request) {
           templateWa: property.templateWa,
         },
       },
-    });
+    }, timings);
   } catch (error) {
-    return respondError(error, "GET");
+    return respondError(error, "GET", timings);
   }
 }
 
 export async function POST(request: Request) {
+  const timings: RequestTimings = { startedAt: performance.now() };
   try {
     const ip = await getClientIp(request);
     const rateLimit = checkRateLimit(`data-post-${ip}`, { windowMs: 60000, maxRequests: 30 });
@@ -440,16 +598,34 @@ export async function POST(request: Request) {
     const submittedOnboarding = snapshot.onboarding === undefined
       ? null
       : onboardingValue(snapshot.onboarding);
+    const includeSnapshot = body.includeSnapshot === true;
 
     const database = getDb();
-    const property = await getOwnerProperty(database);
+    const property = await getOwnerProperty(database, timings);
     const idMaps: Record<string, Record<string, string>> = {};
+    let responseRecords = emptySnapshot();
+    let responseOnboarding = property.onboarding as OnboardingChecklist;
+    const mutationStartedAt = performance.now();
 
     await database.transaction(async (tx) => {
-      const currentRooms = await tx
-        .select()
-        .from(rooms)
-        .where(eq(rooms.propertyId, property.id));
+      const roomIdCandidates = Array.from(new Set([
+        ...roomInput.map((row) => requiredText(row, "id", 200)),
+        ...tenantInput.map((row) => requiredText(row, "roomId", 200)),
+        ...invoiceInput.map((row) => requiredText(row, "roomId", 200)),
+        ...managedInput.map((row) => requiredText(row, "roomId", 200)),
+        ...maintenanceInput.flatMap((row) =>
+          typeof row.roomId === "string" ? [row.roomId] : []
+        ),
+      ]));
+      const currentRooms = roomIdCandidates.length
+        ? await tx
+            .select({ id: rooms.id })
+            .from(rooms)
+            .where(and(
+              eq(rooms.propertyId, property.id),
+              inArray(rooms.id, roomIdCandidates)
+            ))
+        : [];
       const roomMap = await mapRecordIds(
         roomInput,
         new Set(currentRooms.map((row) => row.id)),
@@ -471,10 +647,20 @@ export async function POST(request: Request) {
         await tx.insert(rooms).values(roomValues).onConflictDoNothing();
       }
 
-      const allRooms = await tx.select().from(rooms).where(eq(rooms.propertyId, property.id));
-      addExistingIds(roomMap, allRooms.map((row) => row.id));
-      const currentTenants = allRooms.length
-        ? await tx.select().from(tenants).where(inArray(tenants.roomId, allRooms.map((row) => row.id)))
+      const tenantIdCandidates = Array.from(new Set([
+        ...tenantInput.map((row) => requiredText(row, "id", 200)),
+        ...invoiceInput.map((row) => requiredText(row, "tenantId", 200)),
+        ...managedInput.map((row) => requiredText(row, "tenantId", 200)),
+      ]));
+      const currentTenants = tenantIdCandidates.length
+        ? await tx
+            .select({ id: tenants.id })
+            .from(tenants)
+            .innerJoin(rooms, eq(tenants.roomId, rooms.id))
+            .where(and(
+              eq(rooms.propertyId, property.id),
+              inArray(tenants.id, tenantIdCandidates)
+            ))
         : [];
       const tenantMap = await mapRecordIds(
         tenantInput,
@@ -492,6 +678,7 @@ export async function POST(request: Request) {
         noWa: requiredText(row, "noWa", 40),
         tglMasuk: dateValue(row, "tglMasuk")!,
         hariJatuhTempo: dayOfMonth(row),
+        durasiSewaDefault: leaseDurationValue(row.durasiSewaDefault),
         tglKeluar: dateValue(row, "tglKeluar", true),
         catatan: optionalText(row, "catatan", 2000),
       }));
@@ -499,12 +686,22 @@ export async function POST(request: Request) {
         await tx.insert(tenants).values(tenantValues).onConflictDoNothing();
       }
 
-      const allTenants = allRooms.length
-        ? await tx.select().from(tenants).where(inArray(tenants.roomId, allRooms.map((row) => row.id)))
-        : [];
-      addExistingIds(tenantMap, allTenants.map((row) => row.id));
-      const currentInvoices = allTenants.length
-        ? await tx.select().from(invoices).where(inArray(invoices.tenantId, allTenants.map((row) => row.id)))
+      const tenantIds = Array.from(new Set([
+        ...tenantInput.map((row) => relationId(tenantMap, row.id, "tenant.id")),
+        ...invoiceInput.map((row) => relationId(tenantMap, row.tenantId, "invoice.tenantId")),
+        ...managedInput.map((row) => relationId(tenantMap, row.tenantId, "managedInvoice.tenantId")),
+      ]));
+      const invoicePeriods = Array.from(new Set(
+        invoiceInput.map((row) => requiredText(row, "periode", 20))
+      ));
+      const currentInvoices = tenantIds.length && invoicePeriods.length
+        ? await tx
+            .select()
+            .from(invoices)
+            .where(and(
+              inArray(invoices.tenantId, tenantIds),
+              inArray(invoices.periode, invoicePeriods)
+            ))
         : [];
       const invoiceMap = await mapRecordIds(
         invoiceInput,
@@ -540,12 +737,9 @@ export async function POST(request: Request) {
         await tx.insert(invoices).values(invoiceValues).onConflictDoNothing();
       }
 
-      const allInvoices = allTenants.length
-        ? await tx.select().from(invoices).where(inArray(invoices.tenantId, allTenants.map((row) => row.id)))
-        : [];
-      addExistingIds(invoiceMap, allInvoices.map((row) => row.id));
-      const currentPayments = allInvoices.length
-        ? await tx.select().from(payments).where(inArray(payments.invoiceId, allInvoices.map((row) => row.id)))
+      const invoiceIds = Array.from(new Set(invoiceValues.map((row) => row.id)));
+      const currentPayments = invoiceIds.length
+        ? await tx.select().from(payments).where(inArray(payments.invoiceId, invoiceIds))
         : [];
       const paymentInput = invoiceInput.flatMap((invoice) => {
         const payment = invoice.payment;
@@ -586,8 +780,17 @@ export async function POST(request: Request) {
         }
       }
 
-      const currentManaged = allTenants.length
-        ? await tx.select().from(managedInvoices).where(inArray(managedInvoices.tenantId, allTenants.map((row) => row.id)))
+      const managedIds = managedInput.map((row) => requiredText(row, "id", 200));
+      const currentManaged = tenantIds.length && managedIds.length
+        ? await tx
+            .select({ id: managedInvoices.id })
+            .from(managedInvoices)
+            .innerJoin(rooms, eq(managedInvoices.roomId, rooms.id))
+            .where(and(
+              eq(rooms.propertyId, property.id),
+              inArray(managedInvoices.tenantId, tenantIds),
+              inArray(managedInvoices.id, managedIds)
+            ))
         : [];
       const managedMap = await mapRecordIds(
         managedInput,
@@ -644,10 +847,16 @@ export async function POST(request: Request) {
         }
       }
 
-      const currentMaintenance = await tx
-        .select()
-        .from(maintenanceNotes)
-        .where(eq(maintenanceNotes.propertyId, property.id));
+      const maintenanceIds = maintenanceInput.map((row) => requiredText(row, "id", 200));
+      const currentMaintenance = maintenanceIds.length
+        ? await tx
+            .select({ id: maintenanceNotes.id })
+            .from(maintenanceNotes)
+            .where(and(
+              eq(maintenanceNotes.propertyId, property.id),
+              inArray(maintenanceNotes.id, maintenanceIds)
+            ))
+        : [];
       const maintenanceMap = await mapRecordIds(
         maintenanceInput,
         new Set(currentMaintenance.map((row) => row.id)),
@@ -679,7 +888,7 @@ export async function POST(request: Request) {
 
       if (submittedOnboarding) {
         const currentOnboarding = property.onboarding as OnboardingChecklist;
-        const mergedOnboarding = {
+        responseOnboarding = {
           isiNamaKos: currentOnboarding.isiNamaKos || submittedOnboarding.isiNamaKos,
           tambahKamar: currentOnboarding.tambahKamar || submittedOnboarding.tambahKamar,
           tambahPenghuni: currentOnboarding.tambahPenghuni || submittedOnboarding.tambahPenghuni,
@@ -688,30 +897,133 @@ export async function POST(request: Request) {
         };
         await tx
           .update(properties)
-          .set({ onboarding: mergedOnboarding })
+          .set({ onboarding: responseOnboarding })
           .where(eq(properties.id, property.id));
       }
+
+      const paymentByInvoice = new Map(
+        paymentValues.map((payment) => [payment.invoiceId, payment])
+      );
+      responseRecords = {
+        rooms: roomValues.map((room) => ({
+          id: room.id,
+          nomor: room.nomor,
+          harga: Number(room.harga),
+          status: room.status as RoomRecord["status"],
+          catatan: room.catatan ?? undefined,
+        })),
+        tenants: tenantValues.map((tenant) => ({
+          id: tenant.id,
+          roomId: tenant.roomId,
+          nama: tenant.nama,
+          noWa: tenant.noWa,
+          tglMasuk: tenant.tglMasuk,
+          hariJatuhTempo: tenant.hariJatuhTempo,
+          durasiSewaDefault: tenant.durasiSewaDefault,
+          tglKeluar: tenant.tglKeluar,
+          catatan: tenant.catatan ?? undefined,
+        })),
+        invoices: invoiceValues.map((invoice) => {
+          const payment = paymentByInvoice.get(invoice.id);
+          return {
+            id: invoice.id,
+            tenantId: invoice.tenantId,
+            roomId: invoice.roomId,
+            periode: invoice.periode,
+            nominalSewa: Number(invoice.nominalSewa),
+            denda: Number(invoice.denda),
+            dendaDisesuaikanManual: invoice.dendaDisesuaikanManual,
+            jatuhTempo: invoice.jatuhTempo,
+            status: payment ? "lunas" : invoice.status as InvoiceRecord["status"],
+            catatanPenyesuaian: invoice.catatanPenyesuaian ?? undefined,
+            payment: payment
+              ? {
+                  id: payment.id,
+                  invoiceId: payment.invoiceId,
+                  tanggalBayar: payment.tanggalBayar,
+                  nominal: Number(payment.nominal),
+                  metode: payment.metode as PaymentRecord["metode"],
+                  buktiUrl: payment.buktiUrl,
+                  buktiNama: payment.buktiNama,
+                }
+              : null,
+          };
+        }),
+        managedInvoices: managedValues.map((invoice) => ({
+          id: invoice.id,
+          invoiceNumber: invoice.invoiceNumber,
+          tenantId: invoice.tenantId,
+          roomId: invoice.roomId,
+          periode: invoice.periode,
+          siklusSewa: invoice.siklusSewa as ManagedInvoice["siklusSewa"],
+          hargaSewaDasar: Number(invoice.hargaSewaDasar),
+          biayaTambahanLabel: invoice.biayaTambahanLabel ?? undefined,
+          biayaTambahan: Number(invoice.biayaTambahan),
+          diskon: Number(invoice.diskon),
+          denda: Math.max(
+            0,
+            Number(invoice.totalTagihan) -
+              Number(invoice.hargaSewaDasar) -
+              Number(invoice.biayaTambahan) +
+              Number(invoice.diskon)
+          ),
+          totalTagihan: Number(invoice.totalTagihan),
+          jatuhTempo: invoice.jatuhTempo,
+          status: invoice.receiptNumber
+            ? "LUNAS"
+            : invoice.status as ManagedInvoice["status"],
+          receipt: invoice.receiptNumber
+            ? {
+                receiptNumber: invoice.receiptNumber,
+                tanggalBayar: invoice.receiptTanggalBayar ?? "",
+                metode: (invoice.receiptMetode || "Tunai") as NonNullable<ManagedInvoice["receipt"]>["metode"],
+                nominalDibayar: Number(invoice.receiptNominal ?? invoice.totalTagihan),
+              }
+            : null,
+        })),
+        payments: paymentValues.map((payment) => ({
+          id: payment.id,
+          invoiceId: payment.invoiceId,
+          tanggalBayar: payment.tanggalBayar,
+          nominal: Number(payment.nominal),
+          metode: payment.metode as PaymentRecord["metode"],
+          buktiUrl: payment.buktiUrl,
+          buktiNama: payment.buktiNama,
+        })),
+        maintenanceNotes: maintenanceValues.map((note) => ({
+          id: note.id,
+          roomId: note.roomId,
+          lokasiLabel: note.lokasiLabel,
+          judul: note.judul,
+          deskripsi: note.deskripsi,
+          tanggalDilaporkan: note.tanggalDilaporkan,
+          status: note.status as MaintenanceNote["status"],
+          biaya: note.biaya === null ? null : Number(note.biaya),
+          fotoUrl: note.fotoUrl,
+          fotoNama: note.fotoNama,
+        })),
+      };
     });
 
-    const [updatedProperty] = await database
-      .select()
-      .from(properties)
-      .where(eq(properties.id, property.id))
-      .limit(1);
-    return NextResponse.json({
+    timings.mutation = performance.now() - mutationStartedAt;
+    if (includeSnapshot) {
+      responseRecords = await readSnapshot(database, property.id, timings);
+    }
+    return jsonWithTimings({
       success: true,
       data: {
-        ...await readSnapshot(database, property.id),
-        onboarding: updatedProperty.onboarding as OnboardingChecklist,
+        ...responseRecords,
+        onboarding: responseOnboarding,
       },
       idMaps,
-    });
+    }, timings);
   } catch (error) {
-    return respondError(error, "POST");
+    return respondError(error, "POST", timings);
   }
 }
 
 export async function PATCH(request: Request) {
+  const timings: RequestTimings = { startedAt: performance.now() };
   try {
     const ip = await getClientIp(request);
     const rateLimit = checkRateLimit(`data-patch-${ip}`, { windowMs: 60000, maxRequests: 30 });
@@ -730,7 +1042,10 @@ export async function PATCH(request: Request) {
     }
 
     const database = getDb();
-    const property = await getOwnerProperty(database);
+    const property = await getOwnerProperty(database, timings);
+    const mutationStartedAt = performance.now();
+    const changedRecords = emptySnapshot();
+    const deleted: DataDelta["deleted"] = {};
 
     if (body.property && typeof body.property === "object" && !Array.isArray(body.property)) {
       const propertyInput = body.property as Record<string, unknown>;
@@ -850,6 +1165,7 @@ export async function PATCH(request: Request) {
         throw new RequestError("Penghuni memiliki riwayat tagihan. Tandai sebagai keluar agar rekap tetap utuh.", 409);
       }
       await database.delete(tenants).where(eq(tenants.id, tenant.id));
+      deleted.tenants = [tenant.id];
     } else if (typeof body.deleteRoomId === "string") {
       const [room] = await database
         .select({ id: rooms.id })
@@ -865,6 +1181,7 @@ export async function PATCH(request: Request) {
         throw new RequestError("Kamar memiliki relasi atau riwayat. Hapus hanya kamar yang belum pernah digunakan.", 409);
       }
       await database.delete(rooms).where(eq(rooms.id, room.id));
+      deleted.rooms = [room.id];
     } else if (typeof body.deleteManagedInvoiceId === "string") {
       const [invoice] = await database
         .select({ id: managedInvoices.id, status: managedInvoices.status, receiptNumber: managedInvoices.receiptNumber })
@@ -880,6 +1197,7 @@ export async function PATCH(request: Request) {
         throw new RequestError("Tagihan lunas tidak dapat dihapus agar jejak pembayaran dan rekap tetap utuh.", 409);
       }
       await database.delete(managedInvoices).where(eq(managedInvoices.id, invoice.id));
+      deleted.managedInvoices = [invoice.id];
     } else if (typeof body.managedInvoiceId === "string") {
       const [invoice] = await database
         .select({ managedInvoice: managedInvoices, roomPrice: rooms.harga })
@@ -947,7 +1265,7 @@ export async function PATCH(request: Request) {
           Number(current.diskon)
       );
       const total = Math.max(0, base + extra - discount + existingFine);
-      await database
+      const [updated] = await database
         .update(managedInvoices)
         .set({
           periode: period,
@@ -961,7 +1279,9 @@ export async function PATCH(request: Request) {
           totalTagihan: String(total),
           jatuhTempo: dueDate,
         })
-        .where(eq(managedInvoices.id, current.id));
+        .where(eq(managedInvoices.id, current.id))
+        .returning();
+      if (updated) changedRecords.managedInvoices = [managedInvoiceRecord(updated)];
     } else if (typeof body.deleteMaintenanceNoteId === "string") {
       const [note] = await database
         .select({ id: maintenanceNotes.id })
@@ -975,6 +1295,7 @@ export async function PATCH(request: Request) {
       await database
         .delete(maintenanceNotes)
         .where(eq(maintenanceNotes.id, note.id));
+      deleted.maintenanceNotes = [note.id];
     } else if (typeof body.maintenanceNoteId === "string") {
       const noteInput = body.maintenanceNote && typeof body.maintenanceNote === "object" && !Array.isArray(body.maintenanceNote)
         ? body.maintenanceNote as Record<string, unknown>
@@ -1029,16 +1350,18 @@ export async function PATCH(request: Request) {
       if (noteInput.fotoNama !== undefined) {
         update.fotoNama = optionalText(noteInput, "fotoNama", 255);
       }
-      await database
+      const [updated] = await database
         .update(maintenanceNotes)
         .set(update)
-        .where(eq(maintenanceNotes.id, note.id));
+        .where(eq(maintenanceNotes.id, note.id))
+        .returning();
+      if (updated) changedRecords.maintenanceNotes = [maintenanceRecord(updated)];
     } else if (typeof body.tenantId === "string") {
       const tenantInput = body.tenant && typeof body.tenant === "object" && !Array.isArray(body.tenant)
         ? body.tenant as Record<string, unknown>
         : {};
       const [tenant] = await database
-        .select({ id: tenants.id, roomId: tenants.roomId })
+        .select({ id: tenants.id, roomId: tenants.roomId, tglMasuk: tenants.tglMasuk })
         .from(tenants)
         .innerJoin(rooms, eq(tenants.roomId, rooms.id))
         .where(and(
@@ -1063,14 +1386,21 @@ export async function PATCH(request: Request) {
       if (tenantInput.tglMasuk !== undefined) {
         const moveInDate = dateValue(tenantInput, "tglMasuk")!;
         update.tglMasuk = moveInDate;
-        update.hariJatuhTempo = Number(moveInDate.slice(-2));
+        if (moveInDate !== String(tenant.tglMasuk).slice(0, 10)) {
+          update.hariJatuhTempo = Number(moveInDate.slice(-2));
+        }
+      }
+      if (tenantInput.durasiSewaDefault !== undefined) {
+        update.durasiSewaDefault = leaseDurationValue(tenantInput.durasiSewaDefault);
       }
       if (tenantInput.tglKeluar !== undefined) update.tglKeluar = dateValue(tenantInput, "tglKeluar", true);
       if (tenantInput.catatan !== undefined) update.catatan = optionalText(tenantInput, "catatan", 2000);
-      await database
+      const [updated] = await database
         .update(tenants)
         .set(update)
-        .where(eq(tenants.id, tenant.id));
+        .where(eq(tenants.id, tenant.id))
+        .returning();
+      if (updated) changedRecords.tenants = [tenantRecord(updated)];
     } else if (typeof body.roomId === "string") {
       const roomInput = body.room && typeof body.room === "object" && !Array.isArray(body.room)
         ? body.room as Record<string, unknown>
@@ -1093,21 +1423,32 @@ export async function PATCH(request: Request) {
       }
       if (roomInput.catatan !== undefined) update.catatan = optionalText(roomInput, "catatan", 2000);
       if (Object.keys(update).length) {
-        await database.update(rooms).set(update).where(eq(rooms.id, room.id));
+        const [updated] = await database
+          .update(rooms)
+          .set(update)
+          .where(eq(rooms.id, room.id))
+          .returning();
+        if (updated) changedRecords.rooms = [roomRecord(updated)];
       }
     } else {
       throw new RequestError("Operasi pembaruan tidak valid.", 400);
     }
 
-    const [updatedProperty] = await database
-      .select()
-      .from(properties)
-      .where(eq(properties.id, property.id))
-      .limit(1);
-    return NextResponse.json({
+    const needsUpdatedProperty =
+      (body.property && typeof body.property === "object" && !Array.isArray(body.property)) ||
+      body.onboarding !== undefined;
+    const [updatedProperty] = needsUpdatedProperty
+      ? await database
+          .select()
+          .from(properties)
+          .where(eq(properties.id, property.id))
+          .limit(1)
+      : [property];
+    timings.mutation = performance.now() - mutationStartedAt;
+    return jsonWithTimings({
       success: true,
       data: {
-        ...await readSnapshot(database, property.id),
+        ...changedRecords,
         onboarding: updatedProperty.onboarding as OnboardingChecklist,
         property: {
           namaKos: updatedProperty.namaKos,
@@ -1120,8 +1461,9 @@ export async function PATCH(request: Request) {
           templateWa: updatedProperty.templateWa,
         },
       },
-    });
+      deleted,
+    }, timings);
   } catch (error) {
-    return respondError(error, "PATCH");
+    return respondError(error, "PATCH", timings);
   }
 }

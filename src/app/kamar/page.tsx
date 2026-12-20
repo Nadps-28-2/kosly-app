@@ -7,12 +7,24 @@ import {
   formatRupiah,
   REFERENCE_TODAY_WIB,
 } from "@/lib/format";
-import { RoomRecord, RoomStatus, TenantRecord } from "@/types/kosly";
+import {
+  LeaseDurationMonths,
+  RoomRecord,
+  RoomStatus,
+  TenantRecord,
+} from "@/types/kosly";
 import { AccountStatusBanner } from "@/components/AccountStatusBanner";
 import { StatusBadge } from "@/components/StatusBadge";
 import { SearchInput } from "@/components/SearchInput";
 import { deriveRoomStatuses } from "@/lib/room-status";
-import { getMoveInDueDay, getTenantDueDay } from "@/lib/due-date";
+import {
+  addMonthsClampedToDate,
+  billingCycleFromDuration,
+  dueDateForCycle,
+  dueDateForPeriod,
+  getMoveInDueDay,
+  getTenantDueDay,
+} from "@/lib/due-date";
 import {
   AlertTriangleIcon,
   DoorIcon,
@@ -1066,6 +1078,7 @@ function TenantFormModal({
     noWa: string;
     tglMasuk: string;
     hariJatuhTempo: number;
+    durasiSewaDefault: LeaseDurationMonths;
     catatan?: string;
     buatTagihanAwal?: boolean;
   }) => Promise<{ ok: boolean; error?: string }>;
@@ -1076,6 +1089,7 @@ function TenantFormModal({
       noWa: string;
       tglMasuk: string;
       hariJatuhTempo: number;
+      durasiSewaDefault: LeaseDurationMonths;
       catatan?: string;
     }>
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -1090,11 +1104,31 @@ function TenantFormModal({
   const [tglMasuk, setTglMasuk] = useState(() =>
     tenant?.tglMasuk ?? new Date().toISOString().split("T")[0]
   );
+  const [durasiSewaDefault, setDurasiSewaDefault] = useState<LeaseDurationMonths>(
+    tenant?.durasiSewaDefault ?? 1
+  );
   const [catatan, setCatatan] = useState(tenant?.catatan ?? "");
   const [buatTagihanAwal, setBuatTagihanAwal] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const validMoveInDate = /^\d{4}-\d{2}-\d{2}$/.test(tglMasuk);
+  const initialDueDate = validMoveInDate
+    ? dueMode === "tanggal_masuk"
+      ? tenant && tglMasuk === tenant.tglMasuk
+        ? dueDateForCycle(
+            tglMasuk.slice(0, 7),
+            getTenantDueDay(tenant, { modeJatuhTempo: dueMode, tanggalJatuhTempoDefault: defaultDueDay }),
+            billingCycleFromDuration(durasiSewaDefault)
+          )
+        : addMonthsClampedToDate(tglMasuk, durasiSewaDefault)
+      : (() => {
+          const currentMonthDue = dueDateForPeriod(tglMasuk.slice(0, 7), defaultDueDay);
+          return currentMonthDue < tglMasuk
+            ? dueDateForCycle(tglMasuk.slice(0, 7), defaultDueDay, "bulanan")
+            : currentMonthDue;
+        })()
+    : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1123,6 +1157,7 @@ function TenantFormModal({
           noWa: trimmedNoWa,
           tglMasuk,
           hariJatuhTempo: parsedDue,
+          durasiSewaDefault,
           catatan: catatan.trim(),
           buatTagihanAwal,
         });
@@ -1142,6 +1177,7 @@ function TenantFormModal({
           noWa: trimmedNoWa,
           tglMasuk,
           hariJatuhTempo: parsedDue,
+          durasiSewaDefault,
           catatan: catatan.trim(),
         });
         if (!result.ok) {
@@ -1311,18 +1347,36 @@ function TenantFormModal({
             </div>
           )}
 
+          <div>
+            <label htmlFor="tenant-lease-duration" className="block text-[14px] font-semibold mb-1.5">
+              Durasi sewa default
+            </label>
+            <select
+              id="tenant-lease-duration"
+              value={durasiSewaDefault}
+              onChange={(e) => setDurasiSewaDefault(Number(e.target.value) as LeaseDurationMonths)}
+              className="kosly-input"
+            >
+              <option value={1}>1 bulan</option>
+              <option value={3}>3 bulan</option>
+              <option value={6}>6 bulan</option>
+              <option value={12}>12 bulan</option>
+            </select>
+            <p className="mt-1 text-[12px]" style={{ color: "var(--text-muted)" }}>
+              Menjadi siklus awal saat membuat atau generate tagihan. Tagihan yang sudah terbit tidak berubah.
+            </p>
+          </div>
+
           <div className="kosly-card p-3 text-[13px]">
             <p className="font-semibold">
-              Jatuh tempo berikutnya: setiap tanggal {tenant && dueMode === "tanggal_masuk"
-                ? getTenantDueDay(tenant, { modeJatuhTempo: dueMode, tanggalJatuhTempoDefault: defaultDueDay })
-                : getMoveInDueDay(tglMasuk)}
+              Jatuh tempo awal: {initialDueDate ? formatDateID(initialDueDate) : "Pilih tanggal masuk"}
             </p>
             <p className="mt-1" style={{ color: "var(--text-muted)" }}>
               {dueMode === "serentak"
-                ? `Mengikuti tanggal serentak dari Pengaturan (${defaultDueDay}).`
-                : tenant
-                  ? "Penghuni lama memakai tanggal tersimpan sebagai fallback. Setelah data disimpan, jadwal mengikuti tanggal masuk. Tagihan yang sudah terbit tidak berubah."
-                  : "Mengikuti tanggal masuk penghuni; penghuni lama memakai tanggal tersimpan sebagai fallback sampai datanya disimpan."}
+                ? `Mengikuti due-day properti (${defaultDueDay}); durasi mengatur kelipatan siklus tagihan.`
+                : tenant && tglMasuk === tenant.tglMasuk
+                  ? `Mengikuti tanggal masuk + ${durasiSewaDefault} bulan. Due-day penghuni lama tetap dipertahankan sebagai fallback.`
+                  : `Dihitung dari tanggal masuk + ${durasiSewaDefault} bulan; tanggal akhir bulan disesuaikan bila perlu.`}
             </p>
           </div>
           <div>

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { accounts, subscriptionPayments } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   mapMidtransTransactionStatus,
   verifyMidtransSignature,
@@ -76,19 +76,53 @@ export async function POST(request: Request) {
       );
     }
 
-    const newStatus = mapMidtransTransactionStatus(transaction_status);
+    const storedStatus = paymentRecord.status.toLowerCase();
+    const blockedStatuses = ["cancelled", "canceled", "expired", "failed", "superseded"];
+    if (blockedStatuses.includes(storedStatus)) {
+      return NextResponse.json({
+        success: true,
+        ignored: true,
+        status: storedStatus,
+      });
+    }
 
-    // Update payment record
-    await db
+    const normalizedRemoteStatus = transaction_status.toLowerCase();
+    const newStatus =
+      normalizedRemoteStatus === "expire" ? "expired" :
+      ["cancel", "deny"].includes(normalizedRemoteStatus) ? "cancelled" :
+      mapMidtransTransactionStatus(normalizedRemoteStatus);
+
+    const [updatedPayment] = await db
       .update(subscriptionPayments)
       .set({
         status: newStatus,
+        snapToken: newStatus === "pending" ? paymentRecord.snapToken : null,
         metode: payment_type ? payment_type.toUpperCase() : paymentRecord.metode,
         dibayarPada: new Date(),
       })
-      .where(eq(subscriptionPayments.id, paymentRecord.id));
+      .where(and(
+        eq(subscriptionPayments.id, paymentRecord.id),
+        eq(subscriptionPayments.status, "pending")
+      ))
+      .returning({ id: subscriptionPayments.id });
 
-    // If payment is successful, reconcile account subscription
+    if (!updatedPayment) {
+      const [currentPayment] = await db
+        .select({ status: subscriptionPayments.status })
+        .from(subscriptionPayments)
+        .where(eq(subscriptionPayments.id, paymentRecord.id))
+        .limit(1);
+      const currentStatus = currentPayment?.status.toLowerCase() || "unknown";
+      if (currentStatus === "success" && newStatus === "success") {
+        await reconcileAccountSubscription(paymentRecord.accountId);
+      }
+      return NextResponse.json({
+        success: true,
+        ignored: currentStatus !== "success",
+        status: currentStatus,
+      });
+    }
+
     if (newStatus === "success") {
       await reconcileAccountSubscription(paymentRecord.accountId);
     }

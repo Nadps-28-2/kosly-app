@@ -1,4 +1,9 @@
-import type { BillingCycle, KosProperty, TenantRecord } from "@/types/kosly";
+import type {
+  BillingCycle,
+  KosProperty,
+  LeaseDurationMonths,
+  TenantRecord,
+} from "@/types/kosly";
 
 const CYCLE_MONTHS: Record<BillingCycle, number> = {
   bulanan: 1,
@@ -6,6 +11,15 @@ const CYCLE_MONTHS: Record<BillingCycle, number> = {
   "6_bulanan": 6,
   tahunan: 12,
 };
+
+export function billingCycleFromDuration(months: number): BillingCycle {
+  switch (months) {
+    case 3: return "3_bulanan";
+    case 6: return "6_bulanan";
+    case 12: return "tahunan";
+    default: return "bulanan";
+  }
+}
 
 type DueDateSettings = Pick<
   KosProperty,
@@ -38,6 +52,22 @@ export function getMoveInDueDay(
   moveInDate: string
 ): number {
   return dayFromDate(moveInDate) ?? 10;
+}
+
+export function addMonthsClampedToDate(
+  date: string,
+  months: LeaseDurationMonths
+): string {
+  const day = dayFromDate(date);
+  if (day === null) throw new Error("Tanggal masuk tidak valid.");
+  const [yearText, monthText] = date.split("-");
+  const targetMonth = new Date(Date.UTC(
+    Number(yearText),
+    Number(monthText) - 1 + months,
+    1
+  ));
+  const targetPeriod = `${targetMonth.getUTCFullYear()}-${String(targetMonth.getUTCMonth() + 1).padStart(2, "0")}`;
+  return dueDateForPeriod(targetPeriod, day);
 }
 
 export function dueDateForPeriod(period: string, day: number): string {

@@ -2,6 +2,8 @@ export type PlanStatus = "trial" | "aktif" | "active" | "tenggang" | "read_only"
 
 export type RoomStatus = "terisi" | "kosong" | "perawatan";
 
+export type LeaseDurationMonths = 1 | 3 | 6 | 12;
+
 export type InvoiceStatus = "belum_bayar" | "lunas" | "terlambat";
 
 export type PaymentMethod = "transfer" | "tunai";
@@ -61,6 +63,7 @@ export interface TenantRecord {
   noWa: string;
   tglMasuk: string;
   hariJatuhTempo: number;
+  durasiSewaDefault: LeaseDurationMonths;
   tglKeluar?: string | null;
   catatan?: string;
 }

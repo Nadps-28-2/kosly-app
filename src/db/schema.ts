@@ -102,6 +102,7 @@ export const tenants = pgTable('tenants', {
   noWa: text('no_wa').notNull(),
   tglMasuk: date('tgl_masuk').notNull().defaultNow(),
   hariJatuhTempo: integer('hari_jatuh_tempo').notNull(),
+  durasiSewaDefault: integer('durasi_sewa_default').notNull().default(1),
   tglKeluar: date('tgl_keluar'),
   catatan: text('catatan'),
 }, (table) => ({

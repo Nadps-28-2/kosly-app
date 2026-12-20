@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -38,6 +39,7 @@ import {
   InvoiceView,
   KosAccount,
   KosProperty,
+  LeaseDurationMonths,
   LateFineRule,
   MaintenanceNote,
   MaintenanceStatus,
@@ -54,6 +56,8 @@ import {
 import { useSession, signOut as betterAuthSignOut } from "@/lib/auth-client";
 import { deriveRoomStatuses } from "@/lib/room-status";
 import {
+  addMonthsClampedToDate,
+  billingCycleFromDuration,
   dueDateForCycle,
   dueDateForPeriod,
   getMoveInDueDay,
@@ -68,6 +72,18 @@ export interface ToastMessage {
   title: string;
   detail?: string;
   tone?: "success" | "info" | "warning";
+}
+
+function recordClientMeasure(name: string, startTime: number) {
+  if (typeof performance === "undefined") return;
+  try {
+    performance.measure(`kosly:${name}`, {
+      start: startTime,
+      end: performance.now(),
+    });
+  } catch {
+    // Performance entries are diagnostic only.
+  }
 }
 
 interface MarkPaidPayload {
@@ -96,6 +112,7 @@ interface TenantPayload {
   noWa: string;
   tglMasuk: string;
   hariJatuhTempo: number;
+  durasiSewaDefault: LeaseDurationMonths;
   catatan?: string;
   buatTagihanAwal?: boolean;
 }
@@ -161,11 +178,16 @@ type ServerRecordData = Pick<
 type ServerRecordIdMaps = Partial<
   Record<keyof ServerRecordData | "payments", Record<string, string>>
 >;
+type ServerDeletedRecords = Partial<
+  Record<keyof ServerRecordData, string[]>
+>;
 
 type SaveResult = { ok: true } | { ok: false; error: string };
 
 interface KoslyContextValue {
   theme: ThemeMode;
+  isDataLoading: boolean;
+  dataLoadError: string | null;
   toggleTheme: () => void;
   account: KosAccount;
   isReadOnly: boolean;
@@ -217,8 +239,7 @@ interface KoslyContextValue {
     payload: ManagedInvoicePayload
   ) => Promise<{ ok: boolean; error?: string }>;
   generateBulkManagedInvoices: (
-    periode: string,
-    siklusSewa: BillingCycle
+    periode: string
   ) => Promise<{ createdCount: number; skippedCount: number; error?: string }>;
   markManagedInvoicePaid: (
     invoiceId: string,
@@ -371,7 +392,10 @@ function readClientSnapshot(): StoreSnapshot {
         account: { ...DEFAULT_DATA.account, ...(parsed.account ?? {}) },
         property: { ...DEFAULT_DATA.property, ...(parsed.property ?? {}) },
         rooms: parsed.rooms ?? DEFAULT_DATA.rooms,
-        tenants: parsed.tenants ?? DEFAULT_DATA.tenants,
+        tenants: (parsed.tenants ?? DEFAULT_DATA.tenants).map((tenant: TenantRecord) => ({
+          ...tenant,
+          durasiSewaDefault: normalizeLeaseDuration(tenant.durasiSewaDefault),
+        })),
         invoices: parsed.invoices ?? DEFAULT_DATA.invoices,
         managedInvoices: parsed.managedInvoices ?? DEFAULT_DATA.managedInvoices,
         maintenanceNotes: parsed.maintenanceNotes ?? DEFAULT_DATA.maintenanceNotes,
@@ -391,18 +415,27 @@ function readClientSnapshot(): StoreSnapshot {
   return clientSnapshot;
 }
 
-function updateSnapshot(updater: (prev: StoreSnapshot) => StoreSnapshot) {
+function updateSnapshot(
+  updater: (prev: StoreSnapshot) => StoreSnapshot,
+  persist = true
+) {
   const prev = readClientSnapshot();
   const next = updater(prev);
   clientSnapshot = next;
-  try {
-    const userId = activeUserId;
-    localStorage.setItem(getThemeKey(userId), next.theme);
-    localStorage.setItem(getStorageKey(userId), JSON.stringify(next.data));
-  } catch {
-    // Ignore storage quota errors
+  if (persist) {
+    try {
+      const userId = activeUserId;
+      localStorage.setItem(getThemeKey(userId), next.theme);
+      localStorage.setItem(getStorageKey(userId), JSON.stringify(next.data));
+    } catch {
+      // Ignore storage quota errors
+    }
   }
   listeners.forEach((cb) => cb());
+}
+
+function normalizeLeaseDuration(value: unknown): LeaseDurationMonths {
+  return value === 3 || value === 6 || value === 12 ? value : 1;
 }
 
 function getServerRecordData(value: unknown): ServerRecordData {
@@ -418,7 +451,10 @@ function getServerRecordData(value: unknown): ServerRecordData {
   }
   return {
     rooms: data.rooms as RoomRecord[],
-    tenants: data.tenants as TenantRecord[],
+    tenants: (data.tenants as TenantRecord[]).map((tenant) => ({
+      ...tenant,
+      durasiSewaDefault: normalizeLeaseDuration(tenant.durasiSewaDefault),
+    })),
     invoices: data.invoices as InvoiceRecord[],
     managedInvoices: data.managedInvoices as ManagedInvoice[],
     maintenanceNotes: data.maintenanceNotes as MaintenanceNote[],
@@ -493,40 +529,55 @@ function mergeServerRecordData(
   };
 }
 
+function deriveRecordsRoomStatuses(records: ServerRecordData): ServerRecordData {
+  return {
+    ...records,
+    rooms: deriveRoomStatuses(records.rooms, records.tenants, records.maintenanceNotes),
+  };
+}
+
 async function requestServerRecordData(
   method: "GET" | "POST" | "PATCH",
   data?: Partial<PersistedKoslyState>,
-  patch?: Record<string, unknown>
+  patch?: Record<string, unknown>,
+  includeSnapshot = false
 ): Promise<{
   records: ServerRecordData;
   idMaps: ServerRecordIdMaps;
+  deleted: ServerDeletedRecords;
   onboarding: OnboardingChecklist | null;
   property: Partial<KosProperty> | null;
 }> {
-  const response = await fetch("/api/data", {
-    method,
-    cache: "no-store",
-    headers: method !== "GET" ? { "Content-Type": "application/json" } : undefined,
-    body: method === "POST"
-      ? JSON.stringify({ data })
-      : method === "PATCH"
-        ? JSON.stringify(patch)
-        : undefined,
-  });
-  const result = await response.json().catch(() => null);
-  if (!response.ok || !result?.success) {
-    throw new Error(result?.error || `Gagal ${method === "GET" ? "memuat" : "menyimpan"} data (HTTP ${response.status}).`);
+  const startedAt = performance.now();
+  try {
+    const response = await fetch("/api/data", {
+      method,
+      cache: "no-store",
+      headers: method !== "GET" ? { "Content-Type": "application/json" } : undefined,
+      body: method === "POST"
+        ? JSON.stringify({ data, includeSnapshot })
+        : method === "PATCH"
+          ? JSON.stringify(patch)
+          : undefined,
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.success) {
+      throw new Error(result?.error || `Gagal ${method === "GET" ? "memuat" : "menyimpan"} data (HTTP ${response.status}).`);
+    }
+    return {
+      records: getServerRecordData(result.data),
+      idMaps: result.idMaps && typeof result.idMaps === "object" ? result.idMaps : {},
+      deleted: result.deleted && typeof result.deleted === "object" ? result.deleted : {},
+      onboarding: result.data.onboarding && typeof result.data.onboarding === "object"
+        ? result.data.onboarding as OnboardingChecklist
+        : null,
+      property: result.data.property && typeof result.data.property === "object"
+        ? result.data.property as Partial<KosProperty>
+        : null,
+    };
+  } finally {
+    recordClientMeasure(`api-data-${method.toLowerCase()}`, startedAt);
   }
-  return {
-    records: getServerRecordData(result.data),
-    idMaps: result.idMaps && typeof result.idMaps === "object" ? result.idMaps : {},
-    onboarding: result.data.onboarding && typeof result.data.onboarding === "object"
-      ? result.data.onboarding as OnboardingChecklist
-      : null,
-    property: result.data.property && typeof result.data.property === "object"
-      ? result.data.property as Partial<KosProperty>
-      : null,
-  };
 }
 
 async function applyServerRecordPatch(patch: Record<string, unknown>) {
@@ -535,13 +586,105 @@ async function applyServerRecordPatch(patch: Record<string, unknown>) {
     ...current,
     data: {
       ...current.data,
-      ...result.records,
+      ...deriveRecordsRoomStatuses(
+        applyServerRecordDelta(
+          getServerRecordData(current.data),
+          result.records,
+          result.idMaps,
+          result.deleted
+        )
+      ),
       onboarding: result.onboarding ?? current.data.onboarding,
       property: result.property
         ? { ...current.data.property, ...result.property }
         : current.data.property,
     },
   }));
+}
+
+function applyServerRecordDelta(
+  current: ServerRecordData,
+  delta: ServerRecordData,
+  idMaps: ServerRecordIdMaps = {},
+  deleted: ServerDeletedRecords = {}
+): ServerRecordData {
+  const applyList = <T extends { id: string }>(
+    key: keyof ServerRecordData,
+    currentRows: T[],
+    incoming: T[]
+  ) => {
+    const map = idMaps[key];
+    const removedIds = new Set([
+      ...(deleted[key] ?? []),
+      ...(map ? Object.entries(map).flatMap(([sourceId, targetId]) => [sourceId, targetId]) : []),
+      ...incoming.map((record) => record.id),
+    ]);
+    return [
+      ...currentRows.filter((record) => !removedIds.has(record.id)),
+      ...incoming,
+    ];
+  };
+  return {
+    rooms: applyList("rooms", current.rooms, delta.rooms),
+    tenants: applyList("tenants", current.tenants, delta.tenants),
+    invoices: applyList("invoices", current.invoices, delta.invoices),
+    managedInvoices: applyList("managedInvoices", current.managedInvoices, delta.managedInvoices),
+    maintenanceNotes: applyList("maintenanceNotes", current.maintenanceNotes, delta.maintenanceNotes),
+  };
+}
+
+function rollbackList<T extends { id: string }>(
+  currentRows: T[],
+  previousRows: T[],
+  candidateRows: T[],
+  changedRows: T[]
+): T[] {
+  const beforeById = new Map(previousRows.map((record) => [record.id, record]));
+  const candidateById = new Map(candidateRows.map((record) => [record.id, record]));
+  const rows = [...currentRows];
+  for (const submitted of changedRows) {
+    const optimistic = candidateById.get(submitted.id);
+    if (!optimistic) continue;
+    const currentIndex = rows.findIndex((record) => record.id === submitted.id);
+    if (currentIndex < 0 || JSON.stringify(rows[currentIndex]) !== JSON.stringify(optimistic)) continue;
+    const before = beforeById.get(submitted.id);
+    if (before) rows[currentIndex] = before;
+    else rows.splice(currentIndex, 1);
+  }
+  return rows;
+}
+
+function rollbackOptimisticRecords(
+  current: StoreSnapshot,
+  previous: StoreSnapshot,
+  candidate: StoreSnapshot,
+  delta: Partial<ServerRecordData>
+): StoreSnapshot {
+  const data = {
+    ...current.data,
+    rooms: rollbackList(
+      current.data.rooms, previous.data.rooms, candidate.data.rooms, delta.rooms ?? []
+    ),
+    tenants: rollbackList(
+      current.data.tenants, previous.data.tenants, candidate.data.tenants, delta.tenants ?? []
+    ),
+    invoices: rollbackList(
+      current.data.invoices, previous.data.invoices, candidate.data.invoices, delta.invoices ?? []
+    ),
+    managedInvoices: rollbackList(
+      current.data.managedInvoices, previous.data.managedInvoices,
+      candidate.data.managedInvoices, delta.managedInvoices ?? []
+    ),
+    maintenanceNotes: rollbackList(
+      current.data.maintenanceNotes, previous.data.maintenanceNotes,
+      candidate.data.maintenanceNotes, delta.maintenanceNotes ?? []
+    ),
+  };
+  if (JSON.stringify(current.data.onboarding) === JSON.stringify(candidate.data.onboarding)) {
+    data.onboarding = previous.data.onboarding;
+  }
+  data.rooms = deriveRoomStatuses(data.rooms, data.tenants, data.maintenanceNotes);
+  return { ...current, data };
 }
 
 async function saveSnapshotToServer(
@@ -569,29 +712,29 @@ async function saveSnapshotToServer(
   if (JSON.stringify(previous.data.onboarding) !== JSON.stringify(candidate.data.onboarding)) {
     delta.onboarding = candidate.data.onboarding;
   }
+  updateSnapshot(() => candidate, false);
   try {
     const response = await requestServerRecordData("POST", delta);
-    const remappedCandidate = remapServerRecordIds(
-      {
-        rooms: delta.rooms ?? [],
-        tenants: delta.tenants ?? [],
-        invoices: delta.invoices ?? [],
-        managedInvoices: delta.managedInvoices ?? [],
-        maintenanceNotes: delta.maintenanceNotes ?? [],
-      },
-      response.idMaps
-    );
-    const records = mergeServerRecordData(response.records, remappedCandidate);
     updateSnapshot((current) => ({
       ...current,
       data: {
         ...current.data,
-        ...records,
+        ...deriveRecordsRoomStatuses(
+          applyServerRecordDelta(
+            getServerRecordData(current.data),
+            response.records,
+            response.idMaps,
+            response.deleted
+          )
+        ),
         onboarding: response.onboarding ?? candidate.data.onboarding,
       },
     }));
     return { ok: true };
   } catch (error) {
+    updateSnapshot((current) =>
+      rollbackOptimisticRecords(current, previous, candidate, delta)
+    );
     console.error("Failed to save business records:", error);
     return {
       ok: false,
@@ -617,7 +760,7 @@ async function syncServerRecordData(): Promise<void> {
     remoteResponse.records.maintenanceNotes.length > 0;
   let records = remoteResponse.records;
   if (hasLocalRecords && !remoteHasRecords) {
-    const migrationResponse = await requestServerRecordData("POST", localData);
+    const migrationResponse = await requestServerRecordData("POST", localData, undefined, true);
     records = mergeServerRecordData(
       migrationResponse.records,
       remapServerRecordIds(localData, migrationResponse.idMaps)
@@ -652,6 +795,20 @@ function getServerSnapshot(): StoreSnapshot {
 export function KoslyProvider({ children }: { children: React.ReactNode }) {
   const { data: session, isPending: sessionLoading } = useSession();
   const userId = session?.user?.id || session?.user?.email || null;
+  const [isDataLoading, setIsDataLoading] = useState(true);
+  const [dataLoadError, setDataLoadError] = useState<string | null>(null);
+  const sessionStartedAt = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (sessionLoading) {
+      if (sessionStartedAt.current === null) sessionStartedAt.current = performance.now();
+      return;
+    }
+    if (sessionStartedAt.current !== null) {
+      recordClientMeasure("auth-session", sessionStartedAt.current);
+      sessionStartedAt.current = null;
+    }
+  }, [sessionLoading]);
 
   useEffect(() => {
     if (activeUserId !== userId) {
@@ -682,44 +839,66 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   }, [session?.user?.name]);
 
   useEffect(() => {
-    if (userId) {
-      const draftStr = typeof window !== "undefined" ? localStorage.getItem("kosly_signup_draft") : null;
-      const syncDraft = draftStr ? Promise.resolve().then(() => {
-        try {
-          const draft = JSON.parse(draftStr);
-          if (draft && (draft.namaPemilik || draft.noWa || draft.namaKos)) {
-            return fetch("/api/account/profile", {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                namaPemilik: draft.namaPemilik,
-                noWa: draft.noWa,
-                namaKos: draft.namaKos,
-              }),
-            })
-              .then((res) => res.json())
-              .then((json) => {
-                if (json.success) {
-                  localStorage.removeItem("kosly_signup_draft");
-                }
-              });
-          }
-        } catch {}
-      }) : Promise.resolve();
+    if (sessionLoading) return;
+    if (!userId) {
+      setDataLoadError(null);
+      setIsDataLoading(false);
+      return;
+    }
 
-      syncDraft.then(async () => {
-        const [recordResult, statusResult] = await Promise.allSettled([
-          syncServerRecordData(),
-          fetch("/api/subscription/status").then((response) => response.json()),
-        ]);
-        if (recordResult.status === "rejected") {
-          console.error("Failed to load or migrate business records:", recordResult.reason);
-        }
-        if (statusResult.status === "rejected") {
-          console.error("Failed to fetch subscription status on provider mount:", statusResult.reason);
-          return;
-        }
-        const json = statusResult.value;
+    let cancelled = false;
+    setDataLoadError(null);
+    setIsDataLoading(true);
+    const draftStr = typeof window !== "undefined"
+      ? localStorage.getItem("kosly_signup_draft")
+      : null;
+    const syncDraft = draftStr
+      ? Promise.resolve().then(async () => {
+          try {
+            const draft = JSON.parse(draftStr);
+            if (draft && (draft.namaPemilik || draft.noWa || draft.namaKos)) {
+              const response = await fetch("/api/account/profile", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  namaPemilik: draft.namaPemilik,
+                  noWa: draft.noWa,
+                  namaKos: draft.namaKos,
+                }),
+              });
+              const json = await response.json();
+              if (json.success) localStorage.removeItem("kosly_signup_draft");
+            }
+          } catch (error) {
+            console.error("Failed to sync signup profile draft:", error);
+          }
+        })
+      : Promise.resolve();
+
+    void syncDraft.then(() => {
+      if (cancelled) return;
+      const statusStartedAt = performance.now();
+      const statusRequest = fetch("/api/subscription/status")
+        .then((response) => response.json())
+        .finally(() => recordClientMeasure("api-subscription-status", statusStartedAt));
+
+      void syncServerRecordData()
+        .catch((error: unknown) => {
+          console.error("Failed to load or migrate business records:", error);
+          if (!cancelled) {
+            setDataLoadError(
+              error instanceof Error
+                ? error.message
+                : "Data kos gagal dimuat. Periksa koneksi lalu muat ulang halaman."
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setIsDataLoading(false);
+        });
+
+      void statusRequest.then((json) => {
+        if (cancelled) return;
         if (json.success && json.account) {
           updateSnapshot((prev) => ({
             ...prev,
@@ -744,9 +923,15 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
             theme: json.property?.theme ?? prev.theme,
           }));
         }
+      }).catch((error: unknown) => {
+        console.error("Failed to fetch subscription status on provider mount:", error);
       });
-    }
-  }, [userId]);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, sessionLoading]);
 
   const snapshot = useSyncExternalStore(
     subscribeStore,
@@ -1162,14 +1347,14 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
         noWa: payload.noWa.trim(),
         tglMasuk: payload.tglMasuk,
         hariJatuhTempo: getMoveInDueDay(payload.tglMasuk),
+        durasiSewaDefault: payload.durasiSewaDefault,
         tglKeluar: null,
         catatan: payload.catatan?.trim() || undefined,
       };
 
-      const dueIso = dueDateForPeriod(
-        "2026-12",
-        getTenantDueDay(newTenant, property)
-      );
+      const dueIso = property.modeJatuhTempo === "tanggal_masuk"
+        ? addMonthsClampedToDate(payload.tglMasuk, payload.durasiSewaDefault)
+        : dueDateForPeriod("2026-12", property.tanggalJatuhTempoDefault ?? 10);
       const daysUntilDue = diffCalendarDays(dueIso, REFERENCE_TODAY_WIB);
       const shouldCreateInvoice = payload.buatTagihanAwal !== false;
       const newInvoice: InvoiceRecord | null = shouldCreateInvoice
@@ -1757,13 +1942,12 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
       });
       return { ok: true };
     },
-    [isReadOnly, tenants, rooms, showToast]
+    [isReadOnly, property.aturanDenda, tenants, rooms, showToast]
   );
 
   const generateBulkManagedInvoices = useCallback(
     async (
-      periode: string,
-      siklusSewa: BillingCycle
+      periode: string
     ): Promise<{ createdCount: number; skippedCount: number; error?: string }> => {
       if (isReadOnly) return { createdCount: 0, skippedCount: 0 };
 
@@ -1779,7 +1963,6 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
           m.invoiceNumber.startsWith(prefix)
         ).length;
 
-        const multiplier = BILLING_CYCLE_MULTIPLIER[siklusSewa];
         const generated: ManagedInvoice[] = [];
         const addedInvoices: InvoiceRecord[] = [];
 
@@ -1793,6 +1976,8 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
           }
           const room = roomMap.get(tenant.roomId);
           if (!room) return;
+          const siklusSewa = billingCycleFromDuration(tenant.durasiSewaDefault ?? 1);
+          const multiplier = BILLING_CYCLE_MULTIPLIER[siklusSewa];
 
           runningSeq += 1;
           createdCount += 1;
@@ -2136,6 +2321,8 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<KoslyContextValue>(
     () => ({
       theme,
+      isDataLoading,
+      dataLoadError,
       toggleTheme,
       account,
       isReadOnly,
@@ -2187,6 +2374,8 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       theme,
+      isDataLoading,
+      dataLoadError,
       toggleTheme,
       account,
       isReadOnly,

@@ -5,6 +5,7 @@ import { getAuth } from "@/lib/auth";
 import { getDb } from "@/db";
 import { accounts, subscriptionPayments } from "@/db/schema";
 import {
+  MidtransApiError,
   cancelMidtransTransaction,
   checkMidtransTransactionStatus,
   mapMidtransTransactionStatus,
@@ -13,15 +14,36 @@ import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 import { sanitizeString } from "@/lib/validation";
 import { reconcileAccountSubscription } from "../verify/route";
 
-type RemotePaymentStatus = "pending" | "success" | "failed" | "cancelled" | "expired";
+type RemotePaymentStatus =
+  | "pending"
+  | "success"
+  | "failed"
+  | "cancelled"
+  | "expired"
+  | "superseded";
 
 function localPaymentStatus(remoteStatus: unknown): RemotePaymentStatus {
   const status = String(remoteStatus || "").toLowerCase();
-  if (status === "cancel") return "cancelled";
+  if (["cancel", "deny"].includes(status)) return "cancelled";
   if (status === "expire") return "expired";
   if (mapMidtransTransactionStatus(status) === "success") return "success";
-  if (["deny", "failure"].includes(status)) return "failed";
+  if (status === "failure") return "failed";
   return "pending";
+}
+
+function storedPaymentStatus(status: string): RemotePaymentStatus {
+  const normalized = status.toLowerCase();
+  if (["success", "paid", "settlement", "capture", "berhasil"].includes(normalized)) return "success";
+  if (normalized === "pending") return "pending";
+  if (["cancelled", "canceled"].includes(normalized)) return "cancelled";
+  if (normalized === "expired") return "expired";
+  if (normalized === "superseded") return "superseded";
+  return "failed";
+}
+
+function isKnownCancelDecline(error: unknown): boolean {
+  return error instanceof MidtransApiError &&
+    [400, 404, 405, 409, 412, 422].includes(error.statusCode);
 }
 
 export async function POST(request: Request) {
@@ -75,11 +97,14 @@ export async function POST(request: Request) {
     }
 
     if (payment.status.toLowerCase() !== "pending") {
-      if (["cancelled", "canceled", "expired", "failed"].includes(payment.status.toLowerCase())) {
+      if (["cancelled", "canceled", "expired", "failed", "superseded"].includes(payment.status.toLowerCase())) {
         return NextResponse.json({
           success: true,
-          cancelled: payment.status.toLowerCase() === "cancelled" || payment.status.toLowerCase() === "canceled",
+          cancelled: ["cancelled", "canceled", "expired", "superseded"].includes(payment.status.toLowerCase()),
           paymentStatus: payment.status,
+          message: payment.status.toLowerCase() === "superseded"
+            ? "Resume transaksi dinonaktifkan di Kosly. Periksa status pembayaran sebelum checkout kembali."
+            : undefined,
         });
       }
       return NextResponse.json(
@@ -88,17 +113,59 @@ export async function POST(request: Request) {
       );
     }
 
-    const syncStatus = async (remoteStatus: unknown) => {
-      const status = localPaymentStatus(remoteStatus);
-      if (status === "pending") return status;
-      await database
-        .update(subscriptionPayments)
-        .set({ status, snapToken: null })
-        .where(eq(subscriptionPayments.id, payment.id));
-      if (status === "success") {
+    const readCurrentStatus = async () => {
+      const [current] = await database
+        .select({ status: subscriptionPayments.status })
+        .from(subscriptionPayments)
+        .where(eq(subscriptionPayments.id, payment.id))
+        .limit(1);
+      return storedPaymentStatus(current?.status ?? "pending");
+    };
+
+    const persistStatus = async (status: RemotePaymentStatus) => {
+      if (status !== "pending") {
+        await database
+          .update(subscriptionPayments)
+          .set({ status, snapToken: null })
+          .where(and(
+            eq(subscriptionPayments.id, payment.id),
+            eq(subscriptionPayments.status, "pending")
+          ));
+      }
+
+      const actualStatus = await readCurrentStatus();
+      if (actualStatus === "success") {
         await reconcileAccountSubscription(account.id, database);
       }
-      return status;
+      return actualStatus;
+    };
+
+    const statusResponse = (status: RemotePaymentStatus, message?: string, fallback = false) => {
+      if (status === "success") {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "PAYMENT_ALREADY_COMPLETED",
+            paymentStatus: status,
+            error: message || "Pembayaran sudah settlement/capture dan tidak dapat dibatalkan.",
+          },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json({
+        success: true,
+        cancelled: ["cancelled", "expired", "superseded"].includes(status),
+        paymentStatus: status,
+        fallback,
+        message: message || "Status transaksi telah disinkronkan.",
+      });
+    };
+
+    const markSuperseded = async (message: string) => {
+      const status = await persistStatus("superseded");
+      return statusResponse(status, status === "success"
+        ? "Pembayaran sudah berhasil diverifikasi; pembatalan ditolak."
+        : message, status === "superseded");
     };
 
     let remoteStatus: Record<string, unknown>;
@@ -106,69 +173,73 @@ export async function POST(request: Request) {
       remoteStatus = await checkMidtransTransactionStatus(payment.midtransOrderId);
     } catch (error) {
       console.error("Could not sync Midtrans status before cancel:", error);
+      if (error instanceof MidtransApiError && error.statusCode === 404) {
+        return markSuperseded(
+          "Midtrans tidak menemukan transaksi aktif. Resume pembayaran dinonaktifkan di Kosly; buat transaksi baru bila masih ingin berlangganan."
+        );
+      }
       return NextResponse.json(
         { success: false, error: "Status transaksi belum dapat diverifikasi. Coba lagi sebentar." },
         { status: 502 }
       );
     }
 
-    const beforeCancel = await syncStatus(remoteStatus.transaction_status);
+    const beforeCancel = await persistStatus(localPaymentStatus(remoteStatus.transaction_status));
     if (beforeCancel !== "pending") {
-      return NextResponse.json({
-        success: true,
-        cancelled: beforeCancel === "cancelled" || beforeCancel === "expired",
-        paymentStatus: beforeCancel,
-        message: beforeCancel === "success"
-          ? "Pembayaran sudah berhasil diverifikasi."
-          : "Status transaksi telah disinkronkan.",
-      });
+      return statusResponse(
+        beforeCancel,
+        beforeCancel === "success"
+          ? "Pembayaran sudah settlement/capture dan tidak dapat dibatalkan."
+          : "Transaksi sudah berakhir di Midtrans."
+      );
     }
 
+    let cancelAccepted = false;
+    let cancelError: unknown = null;
     try {
       await cancelMidtransTransaction(payment.midtransOrderId);
+      cancelAccepted = true;
     } catch (error) {
+      cancelError = error;
       console.error("Midtrans cancel request failed; checking transaction status:", error);
-      try {
-        const latest = await checkMidtransTransactionStatus(payment.midtransOrderId);
-        const status = await syncStatus(latest.transaction_status);
-        if (status !== "pending") {
-          return NextResponse.json({
-            success: true,
-            cancelled: status === "cancelled" || status === "expired",
-            paymentStatus: status,
-            message: status === "success"
-              ? "Pembayaran sudah berhasil diverifikasi."
-              : "Status transaksi telah disinkronkan.",
-          });
-        }
-      } catch (syncError) {
-        console.error("Could not verify Midtrans status after cancel request:", syncError);
-      }
-      return NextResponse.json(
-        { success: false, error: "Midtrans belum mengonfirmasi pembatalan. Silakan coba lagi." },
-        { status: 502 }
-      );
     }
 
     try {
       const latest = await checkMidtransTransactionStatus(payment.midtransOrderId);
-      const status = await syncStatus(latest.transaction_status);
+      const status = await persistStatus(localPaymentStatus(latest.transaction_status));
       if (status !== "pending") {
-        return NextResponse.json({
-          success: true,
-          cancelled: status === "cancelled" || status === "expired",
-          paymentStatus: status,
-          message: status === "success"
-            ? "Pembayaran sudah berhasil diverifikasi."
-            : "Transaksi telah dibatalkan atau kedaluwarsa.",
-        });
+        return statusResponse(
+          status,
+          status === "success"
+            ? "Pembayaran sudah settlement/capture dan tidak dapat dibatalkan."
+            : "Transaksi telah berakhir di Midtrans."
+        );
       }
     } catch (error) {
       console.error("Could not confirm Midtrans cancel status:", error);
+      if (cancelAccepted || isKnownCancelDecline(cancelError)) {
+        return markSuperseded(
+          "Transaksi tidak dapat dibatalkan langsung oleh Midtrans. Resume dinonaktifkan di Kosly; bila Anda sudah membayar lewat sesi lama, hubungi dukungan Kosly sebelum membuat transaksi baru."
+        );
+      }
+    }
+
+    if (!cancelAccepted && isKnownCancelDecline(cancelError)) {
+      return markSuperseded(
+        cancelError instanceof MidtransApiError && cancelError.statusCode === 404
+          ? "Midtrans tidak menemukan transaksi aktif. Resume pembayaran dinonaktifkan di Kosly; buat transaksi baru bila masih ingin berlangganan."
+          : "Metode pembayaran ini tidak mendukung pembatalan instan. Resume dinonaktifkan di Kosly; bila Anda sudah membayar lewat sesi lama, hubungi dukungan Kosly sebelum membuat transaksi baru."
+      );
+    }
+
+    if (cancelAccepted) {
+      return markSuperseded(
+        "Permintaan pembatalan diterima, tetapi status Midtrans belum berubah. Resume dinonaktifkan di Kosly; periksa transaksi lama sebelum membayar kembali."
+      );
     }
 
     return NextResponse.json(
-      { success: false, error: "Midtrans belum mengonfirmasi pembatalan. Token pembayaran tetap aktif." },
+      { success: false, error: "Midtrans belum mengonfirmasi pembatalan. Transaksi tetap pending; coba lagi nanti." },
       { status: 502 }
     );
   } catch (error) {

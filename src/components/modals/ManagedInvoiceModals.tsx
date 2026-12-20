@@ -17,6 +17,7 @@ import {
 } from "@/types/kosly";
 import { XIcon } from "@/components/Icons";
 import {
+  billingCycleFromDuration,
   dueDateForCycle,
   dueDateForPeriod,
   getTenantDueDay,
@@ -50,7 +51,7 @@ export function CreateManagedInvoiceModal({
 
   const [tenantId, setTenantId] = useState(activeTenants[0]?.id ?? "");
   const [periode, setPeriode] = useState(getCurrentWIBPeriod);
-  const [siklusSewa, setSiklusSewa] = useState<BillingCycle>("bulanan");
+  const [cycleOverride, setCycleOverride] = useState<BillingCycle | null>(null);
   const [biayaTambahanLabel, setBiayaTambahanLabel] = useState("");
   const [biayaTambahan, setBiayaTambahan] = useState("0");
   const [diskon, setDiskon] = useState("0");
@@ -59,6 +60,7 @@ export function CreateManagedInvoiceModal({
   const [saving, setSaving] = useState(false);
 
   const selectedTenant = activeTenants.find((t) => t.id === tenantId);
+  const siklusSewa = cycleOverride ?? billingCycleFromDuration(selectedTenant?.durasiSewaDefault ?? 1);
   const jatuhTempo = dueDateOverride ?? defaultManagedDueDate(
     periode,
     siklusSewa,
@@ -170,6 +172,7 @@ export function CreateManagedInvoiceModal({
               value={tenantId}
               onChange={(e) => {
                 setTenantId(e.target.value);
+                setCycleOverride(null);
                 setDueDateOverride(null);
               }}
               required
@@ -217,7 +220,7 @@ export function CreateManagedInvoiceModal({
                 id="minv-siklus"
                 value={siklusSewa}
                 onChange={(e) => {
-                  setSiklusSewa(e.target.value as BillingCycle);
+                  setCycleOverride(e.target.value as BillingCycle);
                   setDueDateOverride(null);
                 }}
                 className="kosly-input font-semibold"
@@ -230,6 +233,9 @@ export function CreateManagedInvoiceModal({
                   )
                 )}
               </select>
+              <p className="mt-1 text-[12px]" style={{ color: "var(--text-muted)" }}>
+                Default penghuni: {selectedTenant?.durasiSewaDefault ?? 1} bulan. Siklus ini dapat diubah untuk tagihan ini.
+              </p>
             </div>
           </div>
 
@@ -493,7 +499,6 @@ export function BulkGenerateInvoiceModal({
 }) {
   const { tenants, generateBulkManagedInvoices, isReadOnly } = useKosly();
   const [periode, setPeriode] = useState("2026-12");
-  const [siklusSewa, setSiklusSewa] = useState<BillingCycle>("bulanan");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -507,7 +512,7 @@ export function BulkGenerateInvoiceModal({
     setError(null);
     setSaving(true);
     try {
-      const result = await generateBulkManagedInvoices(periode, siklusSewa);
+      const result = await generateBulkManagedInvoices(periode);
       if (result.error) {
         setError(result.error);
         return;
@@ -576,26 +581,8 @@ export function BulkGenerateInvoiceModal({
             </select>
           </div>
 
-          <div>
-            <label htmlFor="bulk-siklus" className="block text-[14px] font-semibold mb-1.5">
-              Siklus sewa default
-            </label>
-            <select
-              id="bulk-siklus"
-              value={siklusSewa}
-              onChange={(e) => setSiklusSewa(e.target.value as BillingCycle)}
-              className="kosly-input font-semibold"
-            >
-              {(Object.keys(BILLING_CYCLE_LABELS) as BillingCycle[]).map((key) => (
-                <option key={key} value={key}>
-                  {BILLING_CYCLE_LABELS[key]}
-                </option>
-              ))}
-            </select>
-          </div>
-
           <p className="text-[13px]" style={{ color: "var(--text-muted)" }}>
-            Kamar yang sudah memiliki tagihan pada periode terpilih akan dilewati secara otomatis agar tidak terjadi tagihan ganda.
+            Setiap tagihan memakai durasi sewa default penghuni masing-masing. Kamar yang sudah memiliki tagihan pada periode terpilih akan dilewati.
           </p>
 
           <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">

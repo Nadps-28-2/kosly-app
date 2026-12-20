@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS public.tenants (
     no_wa TEXT NOT NULL,
     tgl_masuk DATE NOT NULL DEFAULT CURRENT_DATE,
     hari_jatuh_tempo INTEGER NOT NULL CHECK (hari_jatuh_tempo BETWEEN 1 AND 31),
+    durasi_sewa_default INTEGER NOT NULL DEFAULT 1 CHECK (durasi_sewa_default IN (1, 3, 6, 12)),
     tgl_keluar DATE,
     catatan TEXT
 );
