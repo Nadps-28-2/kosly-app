@@ -47,6 +47,7 @@ export default function KamarPenghuniPage() {
     tenants,
     maintenanceNotes,
     isReadOnly,
+    isDataLoading,
     addRoom,
     updateRoom,
     deleteRoom,
@@ -174,7 +175,7 @@ export default function KamarPenghuniPage() {
             <>
               <button
                 type="button"
-                disabled={isReadOnly || emptyRooms.length === 0}
+                disabled={isReadOnly || isDataLoading || emptyRooms.length === 0}
                 data-tour="add-tenant"
                 onClick={() => openAddTenant()}
                 className="kosly-btn-outline"
@@ -184,7 +185,7 @@ export default function KamarPenghuniPage() {
               </button>
               <button
                 type="button"
-                disabled={isReadOnly}
+                disabled={isReadOnly || isDataLoading}
                 data-tour="add-room"
                 onClick={openAddRoom}
                 className="kosly-btn-primary"
@@ -197,7 +198,7 @@ export default function KamarPenghuniPage() {
             <>
               <button
                 type="button"
-                disabled={isReadOnly}
+                disabled={isReadOnly || isDataLoading}
                 data-tour="add-room"
                 onClick={openAddRoom}
                 className="kosly-btn-outline"
@@ -207,7 +208,7 @@ export default function KamarPenghuniPage() {
               </button>
               <button
                 type="button"
-                disabled={isReadOnly}
+                disabled={isReadOnly || isDataLoading}
                 data-tour="add-tenant"
                 onClick={() => openAddTenant()}
                 className="kosly-btn-primary"
@@ -564,7 +565,7 @@ export default function KamarPenghuniPage() {
                   <div className="pt-2">
                     <button
                       type="button"
-                      disabled={isReadOnly || emptyRooms.length === 0}
+                      disabled={isReadOnly || isDataLoading || emptyRooms.length === 0}
                       onClick={() => openAddTenant()}
                       className="kosly-btn-primary"
                     >
@@ -753,6 +754,7 @@ export default function KamarPenghuniPage() {
           hasActiveTenant={
             editingRoom ? activeTenantByRoom.has(editingRoom.id) : false
           }
+          isDataLoading={isDataLoading}
           onAdd={addRoom}
           onUpdate={updateRoom}
           onDelete={deleteRoom}
@@ -769,6 +771,7 @@ export default function KamarPenghuniPage() {
           defaultRoomId={preselectedRoomId}
           defaultDueDay={property.tanggalJatuhTempoDefault ?? 10}
           dueMode={property.modeJatuhTempo ?? "serentak"}
+          isDataLoading={isDataLoading}
           roomMap={roomMap}
           onAdd={addTenant}
           onUpdate={updateTenant}
@@ -798,6 +801,7 @@ function RoomFormModal({
   room,
   totalRooms,
   hasActiveTenant,
+  isDataLoading,
   onAdd,
   onUpdate,
   onDelete,
@@ -807,6 +811,7 @@ function RoomFormModal({
   room: RoomRecord | null;
   totalRooms: number;
   hasActiveTenant: boolean;
+  isDataLoading: boolean;
   onAdd: (payload: {
     nomor: string;
     harga: number;
@@ -1032,7 +1037,7 @@ function RoomFormModal({
               <button type="button" onClick={onClose} className="kosly-btn-outline">
                 Batal
               </button>
-              <button type="submit" data-tour="save-room" disabled={saving} className="kosly-btn-primary disabled:opacity-50">
+              <button type="submit" data-tour="save-room" disabled={saving || isDataLoading} className="kosly-btn-primary disabled:opacity-50">
                 {saving ? "Menyimpan..." : mode === "add" ? "Simpan Kamar" : "Simpan Perubahan"}
               </button>
             </div>
@@ -1065,6 +1070,7 @@ function TenantFormModal({
   defaultRoomId,
   defaultDueDay,
   dueMode,
+  isDataLoading,
   roomMap,
   onAdd,
   onUpdate,
@@ -1077,6 +1083,7 @@ function TenantFormModal({
   defaultRoomId: string;
   defaultDueDay: number;
   dueMode: "serentak" | "tanggal_masuk";
+  isDataLoading: boolean;
   roomMap: Map<string, RoomRecord>;
   onAdd: (payload: {
     roomId: string;
@@ -1103,8 +1110,14 @@ function TenantFormModal({
   onClose: () => void;
 }) {
   const [roomId, setRoomId] = useState(
-    tenant?.roomId ?? defaultRoomId ?? emptyRooms[0]?.id ?? ""
+    tenant?.roomId ?? (defaultRoomId || emptyRooms[0]?.id || "")
   );
+  const selectedRoomId = mode === "add"
+    ? emptyRooms.find((room) => room.id === roomId)?.id ??
+      emptyRooms.find((room) => room.id === defaultRoomId)?.id ??
+      emptyRooms[0]?.id ??
+      ""
+    : roomId;
   const [nama, setNama] = useState(tenant?.nama ?? "");
   const [noWa, setNoWa] = useState(tenant?.noWa ?? "");
   const [tglMasuk, setTglMasuk] = useState(() =>
@@ -1152,13 +1165,27 @@ function TenantFormModal({
       return;
     }
 
+    if (isDataLoading) {
+      setError("Data kamar masih disinkronkan. Tunggu sebentar lalu coba lagi.");
+      return;
+    }
+
+    if (mode === "add" && !emptyRooms.some((room) => room.id === selectedRoomId)) {
+      setError(
+        emptyRooms.length === 0
+          ? "Belum ada kamar kosong yang tersedia. Tambahkan atau kosongkan kamar terlebih dahulu."
+          : "Pilihan kamar sudah berubah. Pilih kembali kamar kosong dari daftar terbaru."
+      );
+      return;
+    }
+
     const parsedDue = getMoveInDueDay(tglMasuk);
 
     if (mode === "add") {
       setSaving(true);
       try {
         const res = await onAdd({
-          roomId,
+          roomId: selectedRoomId,
           nama: trimmedNama,
           noWa: trimmedNoWa,
           tglMasuk,
@@ -1265,12 +1292,14 @@ function TenantFormModal({
               </label>
               {emptyRooms.length === 0 ? (
                 <p className="text-[13px]" style={{ color: "var(--status-terlambat-text)" }}>
-                  Semua kamar sedang terisi atau dalam perawatan. Tambah kamar kosong terlebih dahulu.
+                  {isDataLoading
+                    ? "Daftar kamar sedang disinkronkan. Tunggu sebentar."
+                    : "Semua kamar sedang terisi atau dalam perawatan. Tambah kamar kosong terlebih dahulu."}
                 </p>
               ) : (
                 <select
                   id="tenant-room"
-                  value={roomId}
+                  value={selectedRoomId}
                   onChange={(e) => setRoomId(e.target.value)}
                   required
                   className="kosly-input font-semibold"
@@ -1449,7 +1478,11 @@ function TenantFormModal({
             <button
               type="submit"
               data-tour="save-tenant"
-              disabled={saving || (mode === "add" && emptyRooms.length === 0)}
+              disabled={
+                saving ||
+                isDataLoading ||
+                (mode === "add" && emptyRooms.length === 0)
+              }
               className="kosly-btn-primary disabled:opacity-50"
             >
               {mode === "add" ? "Simpan Penghuni" : "Simpan Perubahan"}

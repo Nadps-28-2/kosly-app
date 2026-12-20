@@ -182,7 +182,9 @@ type ServerDeletedRecords = Partial<
   Record<keyof ServerRecordData, string[]>
 >;
 
-type SaveResult = { ok: true } | { ok: false; error: string };
+type SaveResult =
+  | { ok: true; idMaps?: ServerRecordIdMaps }
+  | { ok: false; error: string };
 
 interface KoslyContextValue {
   theme: ThemeMode;
@@ -715,6 +717,20 @@ async function saveSnapshotToServer(
   updateSnapshot(() => candidate, false);
   try {
     const response = await requestServerRecordData("POST", delta);
+    const mappedSubmittedRecords = remapServerRecordIds(
+      {
+        rooms: delta.rooms ?? [],
+        tenants: delta.tenants ?? [],
+        invoices: delta.invoices ?? [],
+        managedInvoices: delta.managedInvoices ?? [],
+        maintenanceNotes: delta.maintenanceNotes ?? [],
+      },
+      response.idMaps
+    );
+    const confirmedRecords = mergeServerRecordData(
+      response.records,
+      mappedSubmittedRecords
+    );
     updateSnapshot((current) => ({
       ...current,
       data: {
@@ -722,7 +738,7 @@ async function saveSnapshotToServer(
         ...deriveRecordsRoomStatuses(
           applyServerRecordDelta(
             getServerRecordData(current.data),
-            response.records,
+            confirmedRecords,
             response.idMaps,
             response.deleted
           )
@@ -730,7 +746,7 @@ async function saveSnapshotToServer(
         onboarding: response.onboarding ?? candidate.data.onboarding,
       },
     }));
-    return { ok: true };
+    return { ok: true, idMaps: response.idMaps };
   } catch (error) {
     updateSnapshot((current) =>
       rollbackOptimisticRecords(current, previous, candidate, delta)
@@ -798,6 +814,7 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   const [isDataLoading, setIsDataLoading] = useState(true);
   const [dataLoadError, setDataLoadError] = useState<string | null>(null);
   const sessionStartedAt = useRef<number | null>(null);
+  const roomIdAliases = useRef(new Map<string, string>());
 
   useEffect(() => {
     if (sessionLoading) {
@@ -813,6 +830,7 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (activeUserId !== userId) {
       activeUserId = userId;
+      roomIdAliases.current.clear();
       clientSnapshot = null;
       updateSnapshot((prev) => ({ ...prev }));
     }
@@ -1262,12 +1280,16 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
         },
       }));
       if (!saved.ok) return saved;
+      const canonicalRoomId = saved.idMaps?.rooms?.[newRoom.id];
+      if (canonicalRoomId) {
+        roomIdAliases.current.set(newRoom.id, canonicalRoomId);
+      }
       showToast({
         title: `Kamar ${trimmed} ditambahkan`,
         detail: `Tarif ${formatRupiah(newRoom.harga)}/bulan`,
         tone: "success",
       });
-      return { ok: true };
+      return saved;
     },
     [isReadOnly, rooms, showToast]
   );
@@ -1325,12 +1347,85 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
       if (isReadOnly) {
         return { ok: false, error: "Akun dalam mode baca saja (read-only)." };
       }
-      const room = rooms.find((r) => r.id === payload.roomId);
+      let latestData = readClientSnapshot().data;
+      let latestRooms = deriveRoomStatuses(
+        latestData.rooms,
+        latestData.tenants,
+        latestData.maintenanceNotes
+      );
+      const resolveRoom = (roomId: string) => {
+        const canonicalId = roomIdAliases.current.get(roomId) ?? roomId;
+        const exactMatch = latestRooms.find((candidate) => candidate.id === canonicalId);
+        if (exactMatch || !roomId.startsWith("room-")) return exactMatch;
+        const availableRooms = latestRooms.filter(
+          (candidate) =>
+            candidate.status === "kosong" &&
+            !latestData.tenants.some(
+              (tenant) => tenant.roomId === candidate.id && !tenant.tglKeluar
+            )
+        );
+        return availableRooms.length === 1 ? availableRooms[0] : undefined;
+      };
+
+      let room = resolveRoom(payload.roomId);
       if (!room) {
-        return { ok: false, error: "Kamar tidak ditemukan." };
+        try {
+          const refreshed = await requestServerRecordData("GET");
+          latestData = {
+            ...latestData,
+            ...refreshed.records,
+            property: {
+              ...latestData.property,
+              ...(refreshed.property ?? {}),
+            },
+          };
+          latestRooms = deriveRoomStatuses(
+            latestData.rooms,
+            latestData.tenants,
+            latestData.maintenanceNotes
+          );
+          const refreshedRecords = deriveRecordsRoomStatuses(refreshed.records);
+          updateSnapshot((current) => ({
+            ...current,
+            data: {
+              ...current.data,
+              ...refreshedRecords,
+              property: {
+                ...current.data.property,
+                ...(refreshed.property ?? {}),
+              },
+            },
+          }));
+          room = resolveRoom(payload.roomId);
+        } catch (error) {
+          return {
+            ok: false,
+            error: `Daftar kamar belum dapat disinkronkan: ${
+              error instanceof Error ? error.message : "silakan coba lagi."
+            }`,
+          };
+        }
       }
-      const occupiedByOther = tenants.some(
-        (t) => t.roomId === payload.roomId && !t.tglKeluar
+
+      if (!room) {
+        const availableRooms = latestRooms.filter(
+          (candidate) =>
+            candidate.status === "kosong" &&
+            !latestData.tenants.some(
+              (tenant) => tenant.roomId === candidate.id && !tenant.tglKeluar
+            )
+        );
+        return {
+          ok: false,
+          error: latestRooms.length === 0
+            ? "Belum ada kamar yang tersinkron untuk kos ini. Tambahkan kamar terlebih dahulu."
+            : availableRooms.length === 0
+              ? "Tidak ada kamar kosong yang tersedia. Kosongkan atau tambahkan kamar terlebih dahulu."
+              : "Kamar pilihan tidak ditemukan pada kos ini. Pilih kembali kamar kosong dari daftar terbaru.",
+        };
+      }
+      const occupiedByOther = latestData.tenants.some(
+        (tenant) => tenant.roomId === room.id && !tenant.tglKeluar
       );
       if (occupiedByOther || room.status === "terisi") {
         return {
@@ -1338,11 +1433,17 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
           error: "Satu kamar hanya dapat ditempati satu penghuni aktif.",
         };
       }
+      if (room.status !== "kosong") {
+        return {
+          ok: false,
+          error: "Kamar ini sedang dalam perawatan dan belum dapat ditempati.",
+        };
+      }
 
       const tenantId = `ten-${Date.now()}`;
       const newTenant: TenantRecord = {
         id: tenantId,
-        roomId: payload.roomId,
+        roomId: room.id,
         nama: payload.nama.trim(),
         noWa: payload.noWa.trim(),
         tglMasuk: payload.tglMasuk,
@@ -1352,6 +1453,7 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
         catatan: payload.catatan?.trim() || undefined,
       };
 
+      const property = latestData.property;
       const dueIso = property.modeJatuhTempo === "tanggal_masuk"
         ? addMonthsClampedToDate(payload.tglMasuk, payload.durasiSewaDefault)
         : dueDateForPeriod("2026-12", property.tanggalJatuhTempoDefault ?? 10);
@@ -1398,9 +1500,6 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
     },
     [
       isReadOnly,
-      property,
-      rooms,
-      tenants,
       showToast,
     ]
   );
