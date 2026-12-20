@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useKosly } from "@/context/KoslyContext";
@@ -35,6 +35,7 @@ import {
 import { DigitalReceiptModal } from "@/components/modals/DigitalReceiptModal";
 import { ManagedPayConfirmModal } from "@/components/modals/ManagedInvoiceModals";
 import { deriveRoomStatuses } from "@/lib/room-status";
+import { InteractiveWalkthrough } from "@/components/InteractiveWalkthrough";
 
 type DueFilter = "semua" | "terlambat" | "mendekati";
 type QueueSort = "mendesak" | "nominal" | "kamar";
@@ -85,6 +86,8 @@ export default function DashboardPage() {
   const [payInvoice, setPayInvoice] = useState<InvoiceView | null>(null);
   const [detailInvoice, setDetailInvoice] = useState<InvoiceView | null>(null);
   const [detailManagedInvoice, setDetailManagedInvoice] = useState<ManagedInvoiceView | null>(null);
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
+  const [walkthroughStartIndex, setWalkthroughStartIndex] = useState(0);
 
   const currentPeriod = getCurrentWIBPeriod();
 
@@ -349,6 +352,12 @@ export default function DashboardPage() {
       localStorage.setItem(collapsedKey, next ? "1" : "0");
     } catch {}
   };
+  const startWalkthrough = useCallback(() => {
+    setCollapsed(false);
+    setWalkthroughStartIndex(activeIdx >= 0 ? activeIdx : 0);
+    setWalkthroughOpen(true);
+  }, [activeIdx]);
+  const closeWalkthrough = useCallback(() => setWalkthroughOpen(false), []);
 
   const hasDashboardData =
     rooms.length > 0 ||
@@ -388,6 +397,19 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      {walkthroughOpen && !onboarding.dismissed && (
+        <InteractiveWalkthrough
+          open={walkthroughOpen}
+          startIndex={walkthroughStartIndex}
+          onClose={closeWalkthrough}
+          steps={onboardingSteps.map((step) => ({
+            key: step.key,
+            title: step.title,
+            description: step.guide,
+          }))}
+        />
+      )}
+
       {/* Page Header: 1 primary CTA per screen per PRD Section 16 */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -457,6 +479,13 @@ export default function DashboardPage() {
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={startWalkthrough}
+                className="kosly-btn-outline-sm min-h-[40px]"
+              >
+                Panduan interaktif
+              </button>
               <button
                 type="button"
                 onClick={toggleCollapsed}
@@ -529,6 +558,7 @@ export default function DashboardPage() {
                 return (
                   <div
                     key={step.key}
+                    data-walkthrough-target={step.key}
                     className="kosly-card p-4 flex flex-col gap-3"
                     style={{
                       opacity: unlocked ? 1 : 0.5,
