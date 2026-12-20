@@ -55,6 +55,31 @@ class RequestError extends Error {
   }
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_PATTERN.test(value);
+}
+
+function requiredUuid(value: unknown, field: string): string {
+  if (!isUuid(value)) {
+    throw new RequestError(`ID ${field} harus berupa UUID yang valid.`, 400);
+  }
+  return value;
+}
+
+function isTemporaryRecordId(tableName: string, id: string): boolean {
+  const patterns: Record<string, RegExp> = {
+    rooms: /^(room|r)-[a-zA-Z0-9_-]+$/,
+    tenants: /^(ten|tenant|t)-[a-zA-Z0-9_-]+$/,
+    invoices: /^inv-[a-zA-Z0-9_-]+$/,
+    managed_invoices: /^minv-[a-zA-Z0-9_-]+$/,
+    payments: /^pay-[a-zA-Z0-9_-]+$/,
+    maintenance_notes: /^mnt-[a-zA-Z0-9_-]+$/,
+  };
+  return patterns[tableName]?.test(id) ?? false;
+}
+
 function emptySnapshot(): DataSnapshot {
   return {
     rooms: [],
@@ -206,12 +231,16 @@ async function mapRecordIds(
   for (const record of records) {
     const sourceId = requiredText(record, "id", 200);
     if (!result.has(sourceId)) {
-      result.set(
-        sourceId,
-        existingIds.has(sourceId)
-          ? sourceId
-          : await deterministicUuid(`${propertyId}:${tableName}:${sourceId}`)
-      );
+      if (existingIds.has(sourceId) || isUuid(sourceId)) {
+        result.set(sourceId, sourceId);
+      } else if (isTemporaryRecordId(tableName, sourceId)) {
+        result.set(
+          sourceId,
+          await deterministicUuid(`${propertyId}:${tableName}:${sourceId}`)
+        );
+      } else {
+        throw new RequestError(`ID ${tableName} tidak valid.`, 400);
+      }
     }
   }
   return result;
@@ -617,13 +646,13 @@ export async function POST(request: Request) {
           typeof row.roomId === "string" ? [row.roomId] : []
         ),
       ]));
-      const currentRooms = roomIdCandidates.length
+      const currentRooms = roomIdCandidates.some(isUuid)
         ? await tx
             .select({ id: rooms.id })
             .from(rooms)
             .where(and(
               eq(rooms.propertyId, property.id),
-              inArray(rooms.id, roomIdCandidates)
+              inArray(rooms.id, roomIdCandidates.filter(isUuid))
             ))
         : [];
       const roomMap = await mapRecordIds(
@@ -652,14 +681,14 @@ export async function POST(request: Request) {
         ...invoiceInput.map((row) => requiredText(row, "tenantId", 200)),
         ...managedInput.map((row) => requiredText(row, "tenantId", 200)),
       ]));
-      const currentTenants = tenantIdCandidates.length
+      const currentTenants = tenantIdCandidates.some(isUuid)
         ? await tx
             .select({ id: tenants.id })
             .from(tenants)
             .innerJoin(rooms, eq(tenants.roomId, rooms.id))
             .where(and(
               eq(rooms.propertyId, property.id),
-              inArray(tenants.id, tenantIdCandidates)
+              inArray(tenants.id, tenantIdCandidates.filter(isUuid))
             ))
         : [];
       const tenantMap = await mapRecordIds(
@@ -781,7 +810,8 @@ export async function POST(request: Request) {
       }
 
       const managedIds = managedInput.map((row) => requiredText(row, "id", 200));
-      const currentManaged = tenantIds.length && managedIds.length
+      const uuidManagedIds = managedIds.filter(isUuid);
+      const currentManaged = tenantIds.length && uuidManagedIds.length
         ? await tx
             .select({ id: managedInvoices.id })
             .from(managedInvoices)
@@ -789,7 +819,7 @@ export async function POST(request: Request) {
             .where(and(
               eq(rooms.propertyId, property.id),
               inArray(managedInvoices.tenantId, tenantIds),
-              inArray(managedInvoices.id, managedIds)
+              inArray(managedInvoices.id, uuidManagedIds)
             ))
         : [];
       const managedMap = await mapRecordIds(
@@ -848,13 +878,14 @@ export async function POST(request: Request) {
       }
 
       const maintenanceIds = maintenanceInput.map((row) => requiredText(row, "id", 200));
-      const currentMaintenance = maintenanceIds.length
+      const uuidMaintenanceIds = maintenanceIds.filter(isUuid);
+      const currentMaintenance = uuidMaintenanceIds.length
         ? await tx
             .select({ id: maintenanceNotes.id })
             .from(maintenanceNotes)
             .where(and(
               eq(maintenanceNotes.propertyId, property.id),
-              inArray(maintenanceNotes.id, maintenanceIds)
+              inArray(maintenanceNotes.id, uuidMaintenanceIds)
             ))
         : [];
       const maintenanceMap = await mapRecordIds(
@@ -1039,6 +1070,19 @@ export async function PATCH(request: Request) {
       body = await request.json() as Record<string, unknown>;
     } catch {
       throw new RequestError("Isi permintaan bukan JSON yang valid.", 400);
+    }
+    const uuidFields = [
+      "deleteTenantId",
+      "deleteRoomId",
+      "deleteManagedInvoiceId",
+      "managedInvoiceId",
+      "deleteMaintenanceNoteId",
+      "maintenanceNoteId",
+      "tenantId",
+      "roomId",
+    ];
+    for (const field of uuidFields) {
+      if (body[field] !== undefined) requiredUuid(body[field], field);
     }
 
     const database = getDb();
@@ -1314,7 +1358,7 @@ export async function PATCH(request: Request) {
         if (noteInput.roomId === null) {
           update.roomId = null;
         } else {
-          const roomId = requiredText(noteInput, "roomId", 100);
+          const roomId = requiredUuid(noteInput.roomId, "roomId");
           const [room] = await database
             .select({ id: rooms.id, nomor: rooms.nomor })
             .from(rooms)
@@ -1372,7 +1416,7 @@ export async function PATCH(request: Request) {
       if (!tenant) throw new RequestError("Data penghuni tidak ditemukan.", 404);
       const update: Partial<typeof tenants.$inferInsert> = {};
       if (tenantInput.roomId !== undefined) {
-        const roomId = requiredText(tenantInput, "roomId", 100);
+        const roomId = requiredUuid(tenantInput.roomId, "roomId");
         const [room] = await database
           .select({ id: rooms.id })
           .from(rooms)
