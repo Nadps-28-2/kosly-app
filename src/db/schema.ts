@@ -189,6 +189,53 @@ export const subscriptionPayments = pgTable('subscription_payments', {
   appliedAt: timestamp('applied_at', { withTimezone: true }),
 });
 
+export const manualSubscriptionActivations = pgTable('manual_subscription_activations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+  durationMonths: integer('duration_months').notNull(),
+  amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+  method: text('method').notNull(),
+  transferReference: text('transfer_reference'),
+  reason: text('reason').notNull(),
+  note: text('note'),
+  startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+  previousEndsAt: timestamp('previous_ends_at', { withTimezone: true }),
+  previousPlanStatus: text('previous_plan_status'),
+  previousPlanName: text('previous_plan_name'),
+  previousReadOnlySince: timestamp('previous_read_only_since', { withTimezone: true }),
+  endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+  status: text('status').notNull().default('active'),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  revokedBy: text('revoked_by').references(() => user.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  accountIdx: index('idx_manual_subscription_activations_account').on(table.accountId),
+  statusIdx: index('idx_manual_subscription_activations_status').on(table.status),
+}));
+
+export const manualSubscriptionAuditLogs = pgTable('manual_subscription_audit_logs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  activationId: uuid('activation_id').references(() => manualSubscriptionActivations.id, { onDelete: 'set null' }),
+  accountId: uuid('account_id').notNull(),
+  adminUserId: text('admin_user_id'),
+  action: text('action').notNull(),
+  method: text('method').notNull(),
+  amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+  transferReference: text('transfer_reference'),
+  reason: text('reason').notNull(),
+  note: text('note'),
+  previousEndsAt: timestamp('previous_ends_at', { withTimezone: true }),
+  newEndsAt: timestamp('new_ends_at', { withTimezone: true }),
+  metadata: jsonb('metadata').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  accountIdx: index('idx_manual_subscription_audit_account').on(table.accountId),
+  activationIdx: index('idx_manual_subscription_audit_activation').on(table.activationId),
+  createdAtIdx: index('idx_manual_subscription_audit_created_at').on(table.createdAt),
+}));
+
 export const adminSettings = pgTable('admin_settings', {
   id: uuid('id').primaryKey().defaultRandom(),
   platformName: text('platform_name').notNull().default('Kosly SaaS'),

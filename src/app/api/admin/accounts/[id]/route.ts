@@ -4,9 +4,7 @@ import { db } from "@/db";
 import { accounts, session, user } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
-import { sanitizeString, isValidUuid, isValidEmail, isValidEnum } from "@/lib/validation";
-
-const ALLOWED_PLAN_STATUSES = ["trial", "active", "suspended", "read_only", "aktif"] as const;
+import { sanitizeString, isValidUuid, isValidEmail } from "@/lib/validation";
 
 export async function PATCH(
   request: Request,
@@ -32,33 +30,35 @@ export async function PATCH(
       );
     }
 
-    const body = await request.json().catch(() => ({}));
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { success: false, error: "Format data tidak valid" },
+        { status: 400 }
+      );
+    }
+    const subscriptionFields = [
+      "planStatus",
+      "status",
+      "planName",
+      "plan_name",
+      "subscriptionEndsAt",
+      "expires_at",
+      "trialEndsAt",
+      "readOnlySince",
+    ];
+    if (subscriptionFields.some((field) => Object.prototype.hasOwnProperty.call(body, field))) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Perubahan status dan masa aktif wajib melalui pengelolaan langganan agar tercatat di audit.",
+        },
+        { status: 400 }
+      );
+    }
+
     const updateData: Record<string, any> = {};
 
-    const rawStatus = body.planStatus !== undefined ? body.planStatus : body.status;
-    if (rawStatus !== undefined) {
-      if (!isValidEnum(rawStatus, ALLOWED_PLAN_STATUSES)) {
-        return NextResponse.json(
-          { success: false, error: "Status paket tidak valid" },
-          { status: 400 }
-        );
-      }
-      updateData.planStatus = rawStatus;
-    }
-
-    const rawPlanName = body.planName !== undefined ? body.planName : body.plan_name;
-    if (rawPlanName !== undefined) {
-      updateData.planName = sanitizeString(rawPlanName, 100);
-    }
-
-    const rawExpires = body.subscriptionEndsAt !== undefined ? body.subscriptionEndsAt : body.expires_at;
-    if (rawExpires !== undefined) {
-      updateData.subscriptionEndsAt = rawExpires ? new Date(rawExpires) : null;
-    }
-
-    if (body.trialEndsAt !== undefined) {
-      updateData.trialEndsAt = body.trialEndsAt ? new Date(body.trialEndsAt) : null;
-    }
     if (body.namaPemilik !== undefined) {
       updateData.namaPemilik = sanitizeString(body.namaPemilik, 100);
     }
@@ -75,8 +75,11 @@ export async function PATCH(
     if (body.noWa !== undefined) {
       updateData.noWa = sanitizeString(body.noWa, 30);
     }
-    if (body.readOnlySince !== undefined) {
-      updateData.readOnlySince = body.readOnlySince ? new Date(body.readOnlySince) : null;
+    if (Object.keys(updateData).length === 0) {
+      return NextResponse.json(
+        { success: false, error: "Tidak ada data profil yang dapat diperbarui." },
+        { status: 400 }
+      );
     }
 
     const [updatedAccount] = await db

@@ -70,6 +70,7 @@ export default function LanggananPage() {
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [snapModalOpen, setSnapModalOpen] = useState(false);
+  const [manualBillingNoticeOpen, setManualBillingNoticeOpen] = useState(false);
   const [cancelingOrderId, setCancelingOrderId] = useState<string | null>(null);
   const [paymentNotice, setPaymentNotice] = useState<{
     type: "success" | "pending" | "closed" | "failed" | "info";
@@ -191,6 +192,18 @@ export default function LanggananPage() {
   };
 
   useEffect(() => {
+    if (MANUAL_BILLING_ONLY) {
+      const noticeKey = "kosly_manual_billing_notice_seen";
+      let alreadySeen = false;
+      try {
+        alreadySeen = window.sessionStorage.getItem(noticeKey) === "true";
+        if (!alreadySeen) window.sessionStorage.setItem(noticeKey, "true");
+      } catch (error) {
+        console.warn("Tidak dapat menyimpan status modal informasi billing manual:", error);
+      }
+      if (!alreadySeen) setManualBillingNoticeOpen(true);
+    }
+
     fetchStatus();
     fetch("/api/public/settings")
       .then((r) => r.json())
@@ -389,6 +402,33 @@ export default function LanggananPage() {
 
   return (
     <div className="space-y-6">
+      {MANUAL_BILLING_ONLY && manualBillingNoticeOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="manual-billing-notice-title"
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          >
+            <h2 id="manual-billing-notice-title" className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              Info Perpanjangan Langganan
+            </h2>
+            <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+              Sistem pembayaran dan berlangganan otomatis saat ini belum tersedia.
+              Aktivasi atau perpanjangan paket diproses secara manual melalui WhatsApp.
+            </p>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setManualBillingNoticeOpen(false)}
+              className="kosly-btn-primary mt-5 w-full sm:w-auto"
+            >
+              OK
+            </button>
+          </section>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>

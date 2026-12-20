@@ -22,6 +22,7 @@ import {
 import { formatRupiah, formatDateID } from "@/lib/format";
 import { EditAccountModal } from "./_components/EditAccountModal";
 import { DeleteAccountModal } from "./_components/DeleteAccountModal";
+import { ManualSubscriptionModal } from "./_components/ManualSubscriptionModal";
 import { AdminSidebar } from "./_components/AdminSidebar";
 import { AdminSettingsView } from "./_components/AdminSettingsView";
 import { AdminFeedbackView } from "./_components/AdminFeedbackView";
@@ -38,6 +39,7 @@ export default function AdminDashboardPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [editingAccount, setEditingAccount] = useState<any | null>(null);
   const [deletingAccount, setDeletingAccount] = useState<any | null>(null);
+  const [managingSubscriptionAccount, setManagingSubscriptionAccount] = useState<any | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -445,6 +447,14 @@ export default function AdminDashboardPage() {
                             <div className="flex items-center justify-end gap-2">
                               <button
                                 type="button"
+                                onClick={() => setManagingSubscriptionAccount(acc)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 font-semibold cursor-pointer transition-colors"
+                              >
+                                <WalletIcon className="w-3.5 h-3.5" />
+                                <span>Langganan</span>
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => setEditingAccount(acc)}
                                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold cursor-pointer transition-colors"
                               >
@@ -560,6 +570,14 @@ export default function AdminDashboardPage() {
         <EditAccountModal
           account={editingAccount}
           onClose={() => setEditingAccount(null)}
+          onUpdated={fetchOverview}
+        />
+      )}
+
+      {managingSubscriptionAccount && (
+        <ManualSubscriptionModal
+          account={managingSubscriptionAccount}
+          onClose={() => setManagingSubscriptionAccount(null)}
           onUpdated={fetchOverview}
         />
       )}

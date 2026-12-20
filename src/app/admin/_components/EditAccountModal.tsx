@@ -7,10 +7,7 @@ interface Account {
   id: string;
   namaPemilik: string;
   email: string;
-  planStatus: string;
-  planName: string | null;
-  subscriptionEndsAt: string | Date | null;
-  trialEndsAt: string | Date | null;
+  noWa?: string | null;
 }
 
 interface EditAccountModalProps {
@@ -24,14 +21,9 @@ export function EditAccountModal({
   onClose,
   onUpdated,
 }: EditAccountModalProps) {
-  const [planStatus, setPlanStatus] = useState(account.planStatus || "trial");
-  const [planName, setPlanName] = useState(account.planName || "Pro Bulanan");
-  const [expiresAt, setExpiresAt] = useState(() => {
-    const val = account.subscriptionEndsAt || account.trialEndsAt;
-    if (!val) return "";
-    const d = new Date(val);
-    return isNaN(d.getTime()) ? "" : d.toISOString().split("T")[0];
-  });
+  const [namaPemilik, setNamaPemilik] = useState(account.namaPemilik || "");
+  const [email, setEmail] = useState(account.email || "");
+  const [noWa, setNoWa] = useState(account.noWa || "");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,9 +37,9 @@ export function EditAccountModal({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          planStatus,
-          plan_name: planName,
-          expires_at: expiresAt ? new Date(expiresAt).toISOString() : null,
+          namaPemilik,
+          email,
+          noWa,
         }),
       });
 
@@ -97,41 +89,45 @@ export function EditAccountModal({
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-              Paket Langganan (Plan Name)
+              Nama pemilik
             </label>
             <input
               type="text"
-              value={planName}
-              onChange={(e) => setPlanName(e.target.value)}
+              required
+              maxLength={100}
+              value={namaPemilik}
+              onChange={(e) => setNamaPemilik(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
-              placeholder="Contoh: Pro Bulanan, Premium Tahunan"
+              placeholder="Nama pemilik kos"
             />
           </div>
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-              Status Akun
+              Email
             </label>
-            <select
-              value={planStatus}
-              onChange={(e) => setPlanStatus(e.target.value)}
+            <input
+              type="email"
+              required
+              maxLength={150}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
-            >
-              <option value="trial">Trial</option>
-              <option value="active">Active (Aktif)</option>
-              <option value="suspended">Suspended (Ditangguhkan)</option>
-            </select>
+              placeholder="email@domain.com"
+            />
           </div>
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-              Masa Berakhir (Expiration Date)
+              Nomor WhatsApp
             </label>
             <input
-              type="date"
-              value={expiresAt}
-              onChange={(e) => setExpiresAt(e.target.value)}
+              type="tel"
+              maxLength={30}
+              value={noWa}
+              onChange={(e) => setNoWa(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+              placeholder="08xxxxxxxxxx"
             />
           </div>
 
