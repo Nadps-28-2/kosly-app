@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useKosly } from "@/context/KoslyContext";
@@ -35,7 +35,6 @@ import {
 import { DigitalReceiptModal } from "@/components/modals/DigitalReceiptModal";
 import { ManagedPayConfirmModal } from "@/components/modals/ManagedInvoiceModals";
 import { deriveRoomStatuses } from "@/lib/room-status";
-import { InteractiveWalkthrough } from "@/components/InteractiveWalkthrough";
 
 type DueFilter = "semua" | "terlambat" | "mendekati";
 type QueueSort = "mendesak" | "nominal" | "kamar";
@@ -44,34 +43,26 @@ export default function DashboardPage() {
   const router = useRouter();
 
   const koslyContext = useKosly() || {
-    account: { id: "default", namaPemilik: "", noWa: "" },
     property: { namaKos: "", alamat: "", aturanDenda: { aktif: false, jenis: "tetap", nilai: 0, hariMulai: 1 }, templateWa: "" },
     rooms: [],
     tenants: [],
     maintenanceNotes: [],
-    invoiceViews: [],
     managedInvoiceViews: [],
     isDataLoading: false,
     dataLoadError: null,
-    onboarding: { isiNamaKos: true, tambahKamar: true, tambahPenghuni: true, lihatTagihanPertama: true, dismissed: true },
     isReadOnly: false,
-    dismissOnboarding: () => {},
     completeOnboardingTagihan: () => {},
   };
 
   const {
-    account,
     property,
     isDataLoading,
     dataLoadError,
     rooms: sourceRooms,
     tenants,
     maintenanceNotes,
-    invoiceViews,
     managedInvoiceViews,
-    onboarding,
     isReadOnly,
-    dismissOnboarding,
     completeOnboardingTagihan,
   } = koslyContext;
   const rooms = useMemo(
@@ -86,8 +77,6 @@ export default function DashboardPage() {
   const [payInvoice, setPayInvoice] = useState<InvoiceView | null>(null);
   const [detailInvoice, setDetailInvoice] = useState<InvoiceView | null>(null);
   const [detailManagedInvoice, setDetailManagedInvoice] = useState<ManagedInvoiceView | null>(null);
-  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
-  const [walkthroughStartIndex, setWalkthroughStartIndex] = useState(0);
 
   const currentPeriod = getCurrentWIBPeriod();
 
@@ -281,84 +270,6 @@ export default function DashboardPage() {
       .slice(0, 5);
   }, [summary.mPaid]);
 
-  const onboardingSteps = [
-    {
-      key: "kos",
-      num: 1,
-      title: "Data Kos & Jatuh Tempo Default",
-      desc: "Isi nama kos dan atur tanggal jatuh tempo default. Nilai ini akan otomatis mengisi tagihan setiap penghuni baru.",
-      guide: "Buka Pengaturan Kos, isi Nama Kos dan pilih Tanggal Jatuh Tempo Default, lalu simpan.",
-      done:
-        onboarding.isiNamaKos ||
-        Boolean(
-          property.namaKos &&
-            property.namaKos.trim() &&
-            property.namaKos !== "Kos Anda" &&
-            property.tanggalJatuhTempoDefault
-        ),
-      href: "/pengaturan",
-      cta: "Buka Pengaturan Kos",
-    },
-    {
-      key: "kamar",
-      num: 2,
-      title: "Tambah 1 Kamar",
-      desc: "Daftarkan kamar pertama dengan nomor dan harga sewa. Kamar harus ada sebelum penghuni bisa ditambahkan.",
-      guide: "Klik tombol \"+ Tambah Kamar\" di halaman Kamar, isi nomor dan harga sewa, lalu simpan.",
-      done: onboarding.tambahKamar || rooms.length > 0,
-      href: "/kamar",
-      cta: "Tambah Kamar Pertama",
-    },
-    {
-      key: "penghuni",
-      num: 3,
-      title: "Tambah 1 Penghuni & Tagihan Pertama",
-      desc: "Isi data penghuni di kamar kosong. Tagihan bulan ini akan otomatis dibuat menggunakan jatuh tempo default.",
-      guide: "Di halaman Kamar, klik kamar kosong lalu pilih \"Tambah Penghuni\". Tagihan pertama akan otomatis terbuat.",
-      done: onboarding.tambahPenghuni || invoiceViews.length > 0 || managedInvoiceViews.length > 0,
-      href: "/kamar",
-      cta: "Tambah Penghuni",
-    },
-    {
-      key: "tagihan",
-      num: 4,
-      title: "Lihat & Lunasi Tagihan Pertama",
-      desc: "Buka halaman Tagihan, lihat tagihan pertama, dan tandai sebagai lunas setelah pembayaran diterima.",
-      guide: "Klik \"Lihat Semua Tagihan\" di bawah ini atau buka menu Tagihan, lalu tandai tagihan sebagai lunas.",
-      done: onboarding.lihatTagihanPertama,
-      href: "/tagihan",
-      cta: "Lihat Semua Tagihan",
-    },
-  ];
-  const completedCount = onboardingSteps.filter((s) => s.done).length;
-  const allDone = completedCount === onboardingSteps.length;
-  // A step is unlocked when all previous steps are done
-  const isUnlocked = (idx: number) => idx === 0 || onboardingSteps[idx - 1].done;
-  // Active step = first incomplete unlocked step
-  const activeIdx = onboardingSteps.findIndex((s, i) => !s.done && isUnlocked(i));
-
-  // Collapsed state persisted per account in localStorage
-  const collapsedKey = `kosly_onboarding_collapsed_${account.id}`;
-  const [collapsed, setCollapsed] = useState(false);
-  useEffect(() => {
-    try {
-      setCollapsed(localStorage.getItem(collapsedKey) === "1");
-    } catch {}
-  }, [collapsedKey]);
-  const toggleCollapsed = () => {
-    const next = !collapsed;
-    setCollapsed(next);
-    try {
-      localStorage.setItem(collapsedKey, next ? "1" : "0");
-    } catch {}
-  };
-  const startWalkthrough = useCallback(() => {
-    setCollapsed(false);
-    setWalkthroughStartIndex(activeIdx >= 0 ? activeIdx : 0);
-    setWalkthroughOpen(true);
-  }, [activeIdx]);
-  const closeWalkthrough = useCallback(() => setWalkthroughOpen(false), []);
-
   const hasDashboardData =
     rooms.length > 0 ||
     tenants.length > 0 ||
@@ -397,19 +308,6 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      {walkthroughOpen && !onboarding.dismissed && (
-        <InteractiveWalkthrough
-          open={walkthroughOpen}
-          startIndex={walkthroughStartIndex}
-          onClose={closeWalkthrough}
-          steps={onboardingSteps.map((step) => ({
-            key: step.key,
-            title: step.title,
-            description: step.guide,
-          }))}
-        />
-      )}
-
       {/* Page Header: 1 primary CTA per screen per PRD Section 16 */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -445,199 +343,6 @@ export default function DashboardPage() {
 
       {/* Account Lifecycle Banner (PRD Section 4) */}
       <AccountStatusBanner />
-
-      {/* Onboarding Guide & Sample Data Control (PRD Section 5.2) */}
-      {!onboarding.dismissed && (
-        <section
-          className="kosly-surface p-5 space-y-4"
-          aria-labelledby="onboarding-heading"
-        >
-          {/* Header row */}
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h2 id="onboarding-heading" className="text-[18px] font-bold">
-                  Panduan Memulai Kosly
-                </h2>
-                <span
-                  className="text-[12px] font-bold px-2.5 py-0.5 rounded-[8px] tabular-nums"
-                  style={{
-                    backgroundColor: allDone ? "var(--status-lunas-bg)" : "var(--brand-soft)",
-                    color: allDone ? "var(--status-lunas-text)" : "var(--brand-secondary)",
-                  }}
-                >
-                  {completedCount}/{onboardingSteps.length} selesai
-                </span>
-              </div>
-              {!collapsed && (
-                <p className="text-[14px] mt-1" style={{ color: "var(--text-muted)" }}>
-                  {allDone
-                    ? "Semua langkah selesai — kos Anda siap dikelola sepenuhnya! 🎉"
-                    : "Ikuti 4 langkah berikut secara berurutan untuk mulai mengelola kos Anda."}
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={startWalkthrough}
-                className="kosly-btn-outline-sm min-h-[40px]"
-              >
-                Panduan interaktif
-              </button>
-              <button
-                type="button"
-                onClick={toggleCollapsed}
-                className="kosly-btn-outline-sm"
-              >
-                {collapsed ? "Tampilkan" : "Ciutkan"}
-              </button>
-              <button
-                type="button"
-                onClick={dismissOnboarding}
-                className="kosly-btn-outline-sm"
-              >
-                Tutup panduan
-              </button>
-            </div>
-          </div>
-
-          {/* Active step contextual guide banner */}
-          {!collapsed && !allDone && activeIdx >= 0 && (
-            <div
-              className="rounded-[12px] p-4 flex flex-col sm:flex-row sm:items-center gap-3"
-              style={{
-                backgroundColor: "var(--brand-soft)",
-                border: "1.5px solid var(--brand-secondary)",
-              }}
-            >
-              <div className="flex-1 min-w-0">
-                <p className="text-[13px] font-bold" style={{ color: "var(--brand-secondary)" }}>
-                  Langkah {onboardingSteps[activeIdx].num} aktif — {onboardingSteps[activeIdx].title}
-                </p>
-                <p className="text-[13px] mt-0.5" style={{ color: "var(--text-muted)" }}>
-                  {onboardingSteps[activeIdx].guide}
-                </p>
-              </div>
-              <Link
-                href={onboardingSteps[activeIdx].href}
-                onClick={onboardingSteps[activeIdx].key === "tagihan" ? completeOnboardingTagihan : undefined}
-                className="kosly-btn-primary no-underline shrink-0 text-[13px]"
-              >
-                <span>Mulai / Lanjutkan Langkah Ini</span>
-                <ArrowRightIcon className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-          )}
-
-          {/* All-done celebration banner */}
-          {!collapsed && allDone && (
-            <div
-              className="rounded-[12px] p-4 flex items-center gap-3"
-              style={{
-                backgroundColor: "var(--status-lunas-bg)",
-                border: "1.5px solid var(--status-lunas-border)",
-              }}
-            >
-              <span className="shrink-0" style={{ color: "var(--status-lunas-text)" }}>
-                <CheckCircleIcon className="w-5 h-5" />
-              </span>
-              <p className="text-[14px] font-semibold" style={{ color: "var(--status-lunas-text)" }}>
-                Selamat! Semua langkah setup telah selesai. Kos Anda siap dikelola penuh.
-              </p>
-            </div>
-          )}
-
-          {/* Step cards */}
-          {!collapsed && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-              {onboardingSteps.map((step, idx) => {
-                const unlocked = isUnlocked(idx);
-                const isActive = idx === activeIdx;
-                return (
-                  <div
-                    key={step.key}
-                    data-walkthrough-target={step.key}
-                    className="kosly-card p-4 flex flex-col gap-3"
-                    style={{
-                      opacity: unlocked ? 1 : 0.5,
-                      borderColor: step.done
-                        ? "var(--status-lunas-border)"
-                        : isActive
-                          ? "var(--brand-secondary)"
-                          : "var(--border-color)",
-                      boxShadow: isActive ? "0 0 0 2px var(--brand-soft)" : undefined,
-                    }}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className="w-7 h-7 rounded-full flex items-center justify-center text-[13px] font-extrabold shrink-0"
-                        style={{
-                          backgroundColor: step.done
-                            ? "var(--status-lunas-bg)"
-                            : isActive
-                              ? "var(--brand-secondary)"
-                              : "var(--bg-surface)",
-                          color: step.done
-                            ? "var(--status-lunas-text)"
-                            : isActive
-                              ? "#FFFFFF"
-                              : "var(--text-muted)",
-                          border: "1.5px solid var(--border-color)",
-                        }}
-                      >
-                        {step.done ? "✓" : step.num}
-                      </span>
-                      <span
-                        className="text-[14px] font-bold"
-                        style={{ color: step.done ? "var(--text-muted)" : "var(--text-primary)" }}
-                      >
-                        {step.title}
-                      </span>
-                    </div>
-
-                    <p className="text-[13px] leading-relaxed flex-1" style={{ color: "var(--text-muted)" }}>
-                      {step.desc}
-                    </p>
-
-                    {!step.done && unlocked && (
-                      <Link
-                        href={step.href}
-                        onClick={step.key === "tagihan" ? completeOnboardingTagihan : undefined}
-                        className="kosly-btn-primary no-underline text-[13px] justify-center"
-                      >
-                        <span>{step.cta}</span>
-                        <ArrowRightIcon className="w-3.5 h-3.5" />
-                      </Link>
-                    )}
-                    {step.done && (
-                      <span
-                        className="text-[12px] font-semibold px-3 py-1.5 rounded-[8px] text-center"
-                        style={{ backgroundColor: "var(--status-lunas-bg)", color: "var(--status-lunas-text)" }}
-                      >
-                        ✓ Selesai
-                      </span>
-                    )}
-                    {!step.done && !unlocked && (
-                      <span
-                        className="text-[12px] font-semibold px-3 py-1.5 rounded-[8px] text-center"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          color: "var(--text-muted)",
-                          border: "1px solid var(--border-color)",
-                        }}
-                      >
-                        Selesaikan langkah {step.num - 1} dulu
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
 
       {/* 4 Layered KPI Summary Cards with Icon Badges & Progress Indicators */}
       <section aria-label="Ringkasan bulan ini">

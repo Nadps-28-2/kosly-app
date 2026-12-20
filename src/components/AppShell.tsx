@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { getCurrentWIBPeriod } from "@/lib/format";
 import { useKosly } from "@/context/KoslyContext";
 import { isAuthPagePath, useSession } from "@/lib/auth-client";
@@ -29,9 +29,57 @@ import {
 } from "@/components/Icons";
 import { SubscriptionPreviewModal } from "@/components/modals/SubscriptionPreviewModal";
 import { ConfirmModal } from "@/components/modals/ConfirmModal";
+import { InteractiveWalkthrough } from "@/components/InteractiveWalkthrough";
+import type { InteractiveWalkthroughStep } from "@/components/InteractiveWalkthrough";
+
+type TourStatus = "in_progress" | "completed" | "skipped";
+type TourStepKey = "navigate-rooms" | "add-room" | "add-tenant" | "summary";
+interface TourSessionState {
+  userId: string;
+  status: TourStatus;
+}
+
+const TOUR_STEPS: Record<TourStepKey, InteractiveWalkthroughStep> = {
+  "navigate-rooms": {
+    key: "navigate-rooms",
+    title: "Mulai dari Kamar & Penghuni",
+    description: "Pilih menu Kamar & Penghuni untuk mulai menyiapkan data kos.",
+    targetKeys: ["nav-rooms"],
+  },
+  "add-room": {
+    key: "add-room",
+    title: "Tambahkan kamar pertama",
+    description: "Isi detail kamar, lalu simpan. Panduan akan lanjut setelah kamar berhasil tersimpan.",
+    targetKeys: ["save-room", "add-room"],
+  },
+  "add-tenant": {
+    key: "add-tenant",
+    title: "Tambahkan penghuni pertama",
+    description: "Pilih kamar kosong, isi data penghuni, lalu simpan. Tagihan awal dapat dibuat otomatis.",
+    targetKeys: ["save-tenant", "add-tenant"],
+  },
+  summary: {
+    key: "summary",
+    title: "Kosly siap digunakan!",
+    description: "Kamar, penghuni, dan tagihan awal sudah disiapkan. Anda dapat melanjutkan pengelolaan kos dari menu utama.",
+    targetKeys: [],
+    isSummary: true,
+  },
+};
+const TOUR_STEP_ORDER: TourStepKey[] = [
+  "navigate-rooms",
+  "add-room",
+  "add-tenant",
+  "summary",
+];
+
+function isTourStepKey(value: string | null): value is TourStepKey {
+  return value !== null && Object.prototype.hasOwnProperty.call(TOUR_STEPS, value);
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const isAuthPage = isAuthPagePath(pathname);
   const isAdminPage = pathname.startsWith("/admin");
 
@@ -41,6 +89,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     account: { namaPemilik: "", noWa: "" },
     property: { namaKos: "" },
     rooms: [],
+    tenants: [],
+    isDataLoading: false,
+    onboarding: { dismissed: true },
+    dismissOnboarding: async () => {},
     managedInvoiceViews: [],
     maintenanceNotes: [],
     toast: null,
@@ -54,6 +106,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     account,
     property,
     rooms,
+    tenants,
+    isDataLoading,
+    onboarding,
+    dismissOnboarding,
     managedInvoiceViews,
     maintenanceNotes,
     toast,
@@ -64,6 +120,183 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const { data: session, isPending: sessionLoading } = useSession();
+  const sessionUserId =
+    typeof session?.user?.id === "string" ? session.user.id : null;
+  const [tourSession, setTourSession] = useState<TourSessionState | null>(null);
+  const [tourStep, setTourStep] = useState<TourStepKey>("navigate-rooms");
+  const initializedTourUser = useRef<string | null>(null);
+  const tourStatus = tourSession?.status ?? null;
+  const tourStatusStorageKey = sessionUserId
+    ? `onboarding_tour_status_${sessionUserId}`
+    : null;
+  const tourStepStorageKey = sessionUserId
+    ? `onboarding_tour_step_${sessionUserId}`
+    : null;
+  const activeTenantCount = tenants.filter((tenant) => !tenant.tglKeluar).length;
+
+  useEffect(() => {
+    if (sessionLoading || isDataLoading) return;
+    if (!sessionUserId) {
+      initializedTourUser.current = null;
+      return;
+    }
+    if (isAuthPage || isAdminPage || initializedTourUser.current === sessionUserId) return;
+
+    initializedTourUser.current = sessionUserId;
+    let savedStatus: string | null = null;
+    let savedStep: string | null = null;
+    try {
+      savedStatus = tourStatusStorageKey
+        ? localStorage.getItem(tourStatusStorageKey)
+        : null;
+      savedStep = tourStepStorageKey
+        ? localStorage.getItem(tourStepStorageKey)
+        : null;
+    } catch {}
+
+    if (savedStatus === "completed" || savedStatus === "skipped") {
+      setTourSession({ userId: sessionUserId, status: savedStatus });
+      return;
+    }
+    if (onboarding.dismissed) {
+      try {
+        if (tourStatusStorageKey) {
+          localStorage.setItem(tourStatusStorageKey, "skipped");
+        }
+      } catch {}
+      setTourSession({ userId: sessionUserId, status: "skipped" });
+      return;
+    }
+
+    let nextStep: TourStepKey;
+    if (isTourStepKey(savedStep)) {
+      nextStep = savedStep;
+    } else if (activeTenantCount > 0) {
+      nextStep = "summary";
+    } else if (rooms.length > 0) {
+      nextStep = "add-tenant";
+    } else {
+      nextStep = pathname === "/kamar" ? "add-room" : "navigate-rooms";
+    }
+
+    if (nextStep === "navigate-rooms" && pathname === "/kamar") {
+      nextStep = "add-room";
+    } else if (nextStep === "add-room" && rooms.length > 0) {
+      nextStep = activeTenantCount > 0 ? "summary" : "add-tenant";
+    } else if (nextStep === "add-tenant" && activeTenantCount > 0) {
+      nextStep = "summary";
+    }
+
+    try {
+      if (tourStatusStorageKey) {
+        localStorage.setItem(tourStatusStorageKey, "in_progress");
+      }
+      if (tourStepStorageKey) localStorage.setItem(tourStepStorageKey, nextStep);
+    } catch {}
+    setTourStep(nextStep);
+    setTourSession({ userId: sessionUserId, status: "in_progress" });
+  }, [
+    activeTenantCount,
+    isAdminPage,
+    isAuthPage,
+    isDataLoading,
+    onboarding.dismissed,
+    pathname,
+    rooms,
+    sessionLoading,
+    sessionUserId,
+    tenants,
+    tourStatusStorageKey,
+    tourStepStorageKey,
+  ]);
+
+  const persistTourStep = useCallback(
+    (nextStep: TourStepKey) => {
+      setTourStep(nextStep);
+      try {
+        if (tourStepStorageKey) localStorage.setItem(tourStepStorageKey, nextStep);
+      } catch {}
+    },
+    [tourStepStorageKey]
+  );
+
+  const effectiveTourStep: TourStepKey =
+    tourStatus === "in_progress" && tourStep === "add-room" && rooms.length > 0
+      ? activeTenantCount > 0
+        ? "summary"
+        : "add-tenant"
+      : tourStatus === "in_progress" &&
+          tourStep === "add-tenant" &&
+          activeTenantCount > 0
+        ? "summary"
+        : tourStep;
+
+  useEffect(() => {
+    if (tourStatus !== "in_progress" || effectiveTourStep === tourStep) return;
+    try {
+      if (tourStepStorageKey) {
+        localStorage.setItem(tourStepStorageKey, effectiveTourStep);
+      }
+    } catch {}
+  }, [effectiveTourStep, tourStatus, tourStep, tourStepStorageKey]);
+
+  const finishTour = useCallback(
+    (status: "completed" | "skipped") => {
+      if (!sessionUserId) return;
+      setTourSession({ userId: sessionUserId, status });
+      try {
+        if (tourStatusStorageKey) localStorage.setItem(tourStatusStorageKey, status);
+      } catch {}
+      void dismissOnboarding();
+    },
+    [dismissOnboarding, sessionUserId, tourStatusStorageKey]
+  );
+
+  const handleTourTargetAction = useCallback(
+    (targetKey: string) => {
+      if (tourStatus === "in_progress" && tourStep === "navigate-rooms" && targetKey === "nav-rooms") {
+        persistTourStep("add-room");
+      }
+    },
+    [persistTourStep, tourStatus, tourStep]
+  );
+
+  useEffect(() => {
+    if (tourStatus !== "in_progress") return;
+    const handleRoomSaved = () => {
+      if (effectiveTourStep === "add-room") persistTourStep("add-tenant");
+    };
+    const handleTenantSaved = () => {
+      if (effectiveTourStep === "add-tenant") persistTourStep("summary");
+    };
+    window.addEventListener("kosly:onboarding-room-saved", handleRoomSaved);
+    window.addEventListener("kosly:onboarding-tenant-saved", handleTenantSaved);
+    return () => {
+      window.removeEventListener("kosly:onboarding-room-saved", handleRoomSaved);
+      window.removeEventListener("kosly:onboarding-tenant-saved", handleTenantSaved);
+    };
+  }, [effectiveTourStep, persistTourStep, tourStatus]);
+
+  useEffect(() => {
+    if (
+      tourStatus === "in_progress" &&
+      (effectiveTourStep === "add-room" || effectiveTourStep === "add-tenant") &&
+      pathname !== "/kamar" &&
+      !isAuthPage &&
+      !isAdminPage
+    ) {
+      router.replace("/kamar");
+    }
+  }, [effectiveTourStep, isAdminPage, isAuthPage, pathname, router, tourStatus]);
+
+  const isTourActive =
+    tourSession?.userId === sessionUserId &&
+    tourStatus === "in_progress" &&
+    !sessionLoading &&
+    Boolean(session?.user) &&
+    !isAuthPage &&
+    !isAdminPage;
+  const currentTourStep = TOUR_STEPS[effectiveTourStep];
 
   useIdleLogout({
     enabled: !isAuthPage && !sessionLoading && Boolean(session?.user),
@@ -183,6 +416,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       className="min-h-screen flex flex-col lg:flex-row"
       style={{ backgroundColor: "var(--bg-subtle)" }}
     >
+      {isTourActive && (
+        <InteractiveWalkthrough
+          key={effectiveTourStep}
+          open={isTourActive}
+          step={currentTourStep}
+          stepNumber={TOUR_STEP_ORDER.indexOf(effectiveTourStep) + 1}
+          totalSteps={TOUR_STEP_ORDER.length}
+          refreshKey={pathname}
+          onTargetAction={handleTourTargetAction}
+          onSkip={() => finishTour("skipped")}
+          onComplete={() => finishTour("completed")}
+        />
+      )}
+
       {/* Desktop Sidebar */}
       <aside
         className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:justify-between border-r no-print lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto"
@@ -219,6 +466,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   key={item.href}
                   href={item.href}
                   prefetch={false}
+                  data-tour={item.href === "/kamar" ? "nav-rooms" : undefined}
                   className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-[10px] text-[14px] font-semibold no-underline border transition-colors"
                   style={{
                     backgroundColor: active ? "var(--brand-soft)" : "transparent",
@@ -401,6 +649,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <Link
           href="/kamar"
           prefetch={false}
+          data-tour="nav-rooms"
+          aria-label="Kamar & Penghuni"
           className="flex flex-col items-center justify-center gap-1 text-[11px] font-semibold no-underline px-1 min-w-0"
           style={{
             color: isActiveRoute("/kamar") ? "var(--brand-secondary)" : "var(--text-muted)",

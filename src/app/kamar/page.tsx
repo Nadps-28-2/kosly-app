@@ -175,6 +175,7 @@ export default function KamarPenghuniPage() {
               <button
                 type="button"
                 disabled={isReadOnly || emptyRooms.length === 0}
+                data-tour="add-tenant"
                 onClick={() => openAddTenant()}
                 className="kosly-btn-outline"
               >
@@ -184,6 +185,7 @@ export default function KamarPenghuniPage() {
               <button
                 type="button"
                 disabled={isReadOnly}
+                data-tour="add-room"
                 onClick={openAddRoom}
                 className="kosly-btn-primary"
               >
@@ -196,6 +198,7 @@ export default function KamarPenghuniPage() {
               <button
                 type="button"
                 disabled={isReadOnly}
+                data-tour="add-room"
                 onClick={openAddRoom}
                 className="kosly-btn-outline"
               >
@@ -205,6 +208,7 @@ export default function KamarPenghuniPage() {
               <button
                 type="button"
                 disabled={isReadOnly}
+                data-tour="add-tenant"
                 onClick={() => openAddTenant()}
                 className="kosly-btn-primary"
               >
@@ -862,6 +866,7 @@ function RoomFormModal({
           setError(res.error ?? "Gagal menambah kamar.");
           return;
         }
+        window.dispatchEvent(new Event("kosly:onboarding-room-saved"));
         onClose();
       } finally {
         setSaving(false);
@@ -904,6 +909,7 @@ function RoomFormModal({
 
   return (
     <div
+      data-tour-scope="room-form"
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
       style={{ backgroundColor: "rgba(4, 52, 44, 0.45)" }}
       role="dialog"
@@ -1026,7 +1032,7 @@ function RoomFormModal({
               <button type="button" onClick={onClose} className="kosly-btn-outline">
                 Batal
               </button>
-              <button type="submit" disabled={saving} className="kosly-btn-primary disabled:opacity-50">
+              <button type="submit" data-tour="save-room" disabled={saving} className="kosly-btn-primary disabled:opacity-50">
                 {saving ? "Menyimpan..." : mode === "add" ? "Simpan Kamar" : "Simpan Perubahan"}
               </button>
             </div>
@@ -1165,6 +1171,7 @@ function TenantFormModal({
           setError(res.error ?? "Gagal menambah penghuni.");
           return;
         }
+        window.dispatchEvent(new Event("kosly:onboarding-tenant-saved"));
         onClose();
       } finally {
         setSaving(false);
@@ -1209,6 +1216,7 @@ function TenantFormModal({
 
   return (
     <div
+      data-tour-scope="tenant-form"
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
       style={{ backgroundColor: "rgba(4, 52, 44, 0.45)" }}
       role="dialog"
@@ -1440,6 +1448,7 @@ function TenantFormModal({
             </button>
             <button
               type="submit"
+              data-tour="save-tenant"
               disabled={saving || (mode === "add" && emptyRooms.length === 0)}
               className="kosly-btn-primary disabled:opacity-50"
             >
