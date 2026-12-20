@@ -119,6 +119,7 @@ export function CreateManagedInvoiceModal({
 
   return (
     <div
+      data-tour-scope="create-invoice-form"
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
       style={{ backgroundColor: "rgba(4, 52, 44, 0.45)" }}
       role="dialog"
@@ -344,6 +345,7 @@ export function CreateManagedInvoiceModal({
             </button>
             <button
               type="submit"
+              data-tour="save-first-invoice"
               disabled={isReadOnly || activeTenants.length === 0 || saving}
               className="kosly-btn-primary disabled:opacity-50"
             >

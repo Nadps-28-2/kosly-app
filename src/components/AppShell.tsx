@@ -33,11 +33,19 @@ import { InteractiveWalkthrough } from "@/components/InteractiveWalkthrough";
 import type { InteractiveWalkthroughStep } from "@/components/InteractiveWalkthrough";
 
 type TourStatus = "in_progress" | "completed" | "skipped";
-type TourStepKey = "navigate-rooms" | "add-room" | "add-tenant" | "summary";
+type TourStepKey =
+  | "navigate-rooms"
+  | "add-room"
+  | "add-tenant"
+  | "navigate-invoices"
+  | "first-invoice"
+  | "summary";
 interface TourSessionState {
   userId: string;
   status: TourStatus;
 }
+
+const TOUR_VERSION = "2";
 
 const TOUR_STEPS: Record<TourStepKey, InteractiveWalkthroughStep> = {
   "navigate-rooms": {
@@ -58,10 +66,22 @@ const TOUR_STEPS: Record<TourStepKey, InteractiveWalkthroughStep> = {
     description: "Pilih kamar kosong, isi data penghuni, lalu simpan. Tagihan awal dapat dibuat otomatis.",
     targetKeys: ["save-tenant", "add-tenant"],
   },
+  "navigate-invoices": {
+    key: "navigate-invoices",
+    title: "Lanjut ke Tagihan & Kwitansi",
+    description: "Pilih menu Tagihan & Kwitansi untuk melihat dan mengelola tagihan penghuni.",
+    targetKeys: ["nav-invoices"],
+  },
+  "first-invoice": {
+    key: "first-invoice",
+    title: "Buat atau periksa tagihan pertama",
+    description: "Buka tagihan pertama untuk memeriksa detailnya, atau buat tagihan jika daftar masih kosong.",
+    targetKeys: ["first-invoice-row", "save-first-invoice", "create-first-invoice"],
+  },
   summary: {
     key: "summary",
     title: "Kosly siap digunakan!",
-    description: "Kamar, penghuni, dan tagihan awal sudah disiapkan. Anda dapat melanjutkan pengelolaan kos dari menu utama.",
+    description: "Kamar, penghuni, dan tagihan sudah disiapkan. Anda dapat melanjutkan pengelolaan kos dari menu utama.",
     targetKeys: [],
     isSummary: true,
   },
@@ -70,6 +90,8 @@ const TOUR_STEP_ORDER: TourStepKey[] = [
   "navigate-rooms",
   "add-room",
   "add-tenant",
+  "navigate-invoices",
+  "first-invoice",
   "summary",
 ];
 
@@ -132,6 +154,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const tourStepStorageKey = sessionUserId
     ? `onboarding_tour_step_${sessionUserId}`
     : null;
+  const tourVersionStorageKey = sessionUserId
+    ? `onboarding_tour_version_${sessionUserId}`
+    : null;
   const activeTenantCount = tenants.filter((tenant) => !tenant.tglKeluar).length;
 
   useEffect(() => {
@@ -145,12 +170,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     initializedTourUser.current = sessionUserId;
     let savedStatus: string | null = null;
     let savedStep: string | null = null;
+    let savedVersion: string | null = null;
     try {
       savedStatus = tourStatusStorageKey
         ? localStorage.getItem(tourStatusStorageKey)
         : null;
       savedStep = tourStepStorageKey
         ? localStorage.getItem(tourStepStorageKey)
+        : null;
+      savedVersion = tourVersionStorageKey
+        ? localStorage.getItem(tourVersionStorageKey)
         : null;
     } catch {}
 
@@ -169,10 +198,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
 
     let nextStep: TourStepKey;
-    if (isTourStepKey(savedStep)) {
+    if (
+      savedStatus === "in_progress" &&
+      savedVersion !== TOUR_VERSION &&
+      activeTenantCount > 0
+    ) {
+      nextStep = "navigate-invoices";
+    } else if (isTourStepKey(savedStep)) {
       nextStep = savedStep;
     } else if (activeTenantCount > 0) {
-      nextStep = "summary";
+      nextStep = "navigate-invoices";
     } else if (rooms.length > 0) {
       nextStep = "add-tenant";
     } else {
@@ -182,9 +217,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (nextStep === "navigate-rooms" && pathname === "/kamar") {
       nextStep = "add-room";
     } else if (nextStep === "add-room" && rooms.length > 0) {
-      nextStep = activeTenantCount > 0 ? "summary" : "add-tenant";
+      nextStep = activeTenantCount > 0 ? "navigate-invoices" : "add-tenant";
     } else if (nextStep === "add-tenant" && activeTenantCount > 0) {
-      nextStep = "summary";
+      nextStep = "navigate-invoices";
     }
 
     try {
@@ -192,6 +227,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         localStorage.setItem(tourStatusStorageKey, "in_progress");
       }
       if (tourStepStorageKey) localStorage.setItem(tourStepStorageKey, nextStep);
+      if (tourVersionStorageKey) {
+        localStorage.setItem(tourVersionStorageKey, TOUR_VERSION);
+      }
     } catch {}
     setTourStep(nextStep);
     setTourSession({ userId: sessionUserId, status: "in_progress" });
@@ -208,6 +246,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     tenants,
     tourStatusStorageKey,
     tourStepStorageKey,
+    tourVersionStorageKey,
   ]);
 
   const persistTourStep = useCallback(
@@ -223,12 +262,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const effectiveTourStep: TourStepKey =
     tourStatus === "in_progress" && tourStep === "add-room" && rooms.length > 0
       ? activeTenantCount > 0
-        ? "summary"
+          ? "navigate-invoices"
         : "add-tenant"
       : tourStatus === "in_progress" &&
           tourStep === "add-tenant" &&
           activeTenantCount > 0
-        ? "summary"
+          ? "navigate-invoices"
+        : tourStatus === "in_progress" &&
+            tourStep === "navigate-invoices" &&
+            pathname === "/tagihan"
+          ? "first-invoice"
         : tourStep;
 
   useEffect(() => {
@@ -257,8 +300,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if (tourStatus === "in_progress" && tourStep === "navigate-rooms" && targetKey === "nav-rooms") {
         persistTourStep("add-room");
       }
+      if (
+        tourStatus === "in_progress" &&
+        effectiveTourStep === "navigate-invoices" &&
+        targetKey === "nav-invoices"
+      ) {
+        persistTourStep("first-invoice");
+      }
+      if (
+        tourStatus === "in_progress" &&
+        effectiveTourStep === "first-invoice" &&
+        targetKey === "first-invoice-row"
+      ) {
+        persistTourStep("summary");
+      }
     },
-    [persistTourStep, tourStatus, tourStep]
+    [effectiveTourStep, persistTourStep, tourStatus, tourStep]
   );
 
   useEffect(() => {
@@ -267,7 +324,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if (effectiveTourStep === "add-room") persistTourStep("add-tenant");
     };
     const handleTenantSaved = () => {
-      if (effectiveTourStep === "add-tenant") persistTourStep("summary");
+      if (effectiveTourStep === "add-tenant") persistTourStep("navigate-invoices");
     };
     window.addEventListener("kosly:onboarding-room-saved", handleRoomSaved);
     window.addEventListener("kosly:onboarding-tenant-saved", handleTenantSaved);
@@ -280,12 +337,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (
       tourStatus === "in_progress" &&
-      (effectiveTourStep === "add-room" || effectiveTourStep === "add-tenant") &&
-      pathname !== "/kamar" &&
+      (effectiveTourStep === "add-room" ||
+        effectiveTourStep === "add-tenant" ||
+        effectiveTourStep === "first-invoice") &&
+      pathname !== (effectiveTourStep === "first-invoice" ? "/tagihan" : "/kamar") &&
       !isAuthPage &&
       !isAdminPage
     ) {
-      router.replace("/kamar");
+      router.replace(effectiveTourStep === "first-invoice" ? "/tagihan" : "/kamar");
     }
   }, [effectiveTourStep, isAdminPage, isAuthPage, pathname, router, tourStatus]);
 
@@ -466,7 +525,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   key={item.href}
                   href={item.href}
                   prefetch={false}
-                  data-tour={item.href === "/kamar" ? "nav-rooms" : undefined}
+                  data-tour={
+                    item.href === "/kamar"
+                      ? "nav-rooms"
+                      : item.href === "/tagihan"
+                        ? "nav-invoices"
+                        : undefined
+                  }
                   className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-[10px] text-[14px] font-semibold no-underline border transition-colors"
                   style={{
                     backgroundColor: active ? "var(--brand-soft)" : "transparent",
@@ -623,6 +688,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <Link
           href="/tagihan"
           prefetch={false}
+          data-tour="nav-invoices"
           className="relative flex flex-col items-center justify-center gap-1 text-[11px] font-semibold no-underline px-1 min-w-0"
           style={{
             color: isActiveRoute("/tagihan") ? "var(--brand-secondary)" : "var(--text-muted)",

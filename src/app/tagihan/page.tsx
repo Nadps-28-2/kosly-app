@@ -206,6 +206,7 @@ export default function TagihanPage() {
             type="button"
             disabled={isReadOnly}
             onClick={() => setCreateOpen(true)}
+            data-tour="create-first-invoice"
             className="kosly-btn-primary w-full sm:w-auto justify-center"
           >
             <PlusIcon className="w-4 h-4" />
@@ -378,6 +379,7 @@ export default function TagihanPage() {
                   type="button"
                   disabled={isReadOnly}
                   onClick={() => setCreateOpen(true)}
+                  data-tour="create-first-invoice"
                   className="kosly-btn-primary"
                 >
                   <PlusIcon className="w-4 h-4" />
@@ -408,7 +410,7 @@ export default function TagihanPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: "var(--border-color)" }}>
-                  {filteredManagedList.map((inv) => {
+                  {filteredManagedList.map((inv, index) => {
                     const isPaid = inv.status === "LUNAS";
                     const waUrl = buildWhatsAppUrl(
                       inv.noWa,
@@ -420,6 +422,7 @@ export default function TagihanPage() {
                     return (
                       <tr
                         key={inv.id}
+                        data-tour={index === 0 ? "first-invoice-row" : undefined}
                         className="transition-colors hover:bg-[var(--bg-subtle)]"
                       >
                         <td className="py-4 px-4 align-middle">
@@ -570,7 +573,7 @@ export default function TagihanPage() {
 
             {/* Mobile Card List */}
             <div className="md:hidden space-y-3">
-              {filteredManagedList.map((inv) => {
+              {filteredManagedList.map((inv, index) => {
                 const isPaid = inv.status === "LUNAS";
                 const waUrl = buildWhatsAppUrl(
                   inv.noWa,
@@ -581,6 +584,7 @@ export default function TagihanPage() {
                 return (
                   <div
                     key={inv.id}
+                    data-tour={index === 0 ? "first-invoice-row" : undefined}
                     className="kosly-interactive-surface p-4 pl-5 space-y-3 relative overflow-hidden"
                   >
                     <span
