@@ -52,13 +52,14 @@ export default function LanggananPage() {
   const [subscriptionPayments, setSubscriptionPayments] = useState<any[]>(ctxPayments);
   const [pendingPayment, setPendingPayment] = useState<{
     orderId: string;
-    token: string;
-    expiresAt: string;
+    token: string | null;
+    expiresAt: string | null;
     nominal: number;
     periodeDitambah: string;
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [snapModalOpen, setSnapModalOpen] = useState(false);
+  const [cancelingOrderId, setCancelingOrderId] = useState<string | null>(null);
   const [paymentNotice, setPaymentNotice] = useState<{
     type: "success" | "pending" | "closed" | "failed" | "info";
     message: string;
@@ -268,6 +269,61 @@ export default function LanggananPage() {
     }
   };
 
+  const handleCancelPendingPayment = async () => {
+    if (!pendingPayment || cancelingOrderId) return;
+    if (!window.confirm("Batalkan transaksi pembayaran yang masih pending?")) return;
+
+    setCancelingOrderId(pendingPayment.orderId);
+    try {
+      const response = await fetch("/api/subscription/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: pendingPayment.orderId }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        setPaymentNotice({
+          type: "failed",
+          message: result.error || "Pembatalan belum dikonfirmasi Midtrans. Coba lagi.",
+        });
+        await fetchStatus();
+        return;
+      }
+
+      await fetchStatus();
+      await refreshSubscription();
+      if (result.paymentStatus === "success") {
+        setPaymentNotice({
+          type: "success",
+          message: "Pembayaran ternyata sudah berhasil dan telah diverifikasi.",
+        });
+      } else if (result.paymentStatus === "expired") {
+        setPaymentNotice({
+          type: "closed",
+          message: "Transaksi telah kedaluwarsa. Anda dapat membuat transaksi baru.",
+        });
+      } else if (result.cancelled) {
+        setPaymentNotice({
+          type: "closed",
+          message: "Pembayaran berhasil dibatalkan. Anda dapat membuat transaksi baru.",
+        });
+      } else {
+        setPaymentNotice({
+          type: "failed",
+          message: result.message || "Status transaksi telah diperbarui.",
+        });
+      }
+    } catch (error) {
+      console.error("Gagal membatalkan pembayaran:", error);
+      setPaymentNotice({
+        type: "failed",
+        message: "Gagal menghubungi server untuk membatalkan pembayaran.",
+      });
+    } finally {
+      setCancelingOrderId(null);
+    }
+  };
+
   const currentPlanObj = SUBSCRIPTION_PLANS.find((p) => p.id === selectedPlan) || SUBSCRIPTION_PLANS[0];
 
   return (
@@ -285,14 +341,17 @@ export default function LanggananPage() {
 
         <button
           type="button"
-          onClick={() => pendingPayment
+          onClick={() => pendingPayment?.token
             ? launchSnapPayment(pendingPayment.orderId, pendingPayment.token)
-            : setSnapModalOpen(true)}
+            : pendingPayment
+              ? undefined
+              : setSnapModalOpen(true)}
+          disabled={Boolean(pendingPayment && !pendingPayment.token)}
           className="kosly-btn-primary w-full sm:w-auto"
         >
           <WalletIcon className="w-4 h-4" />
           <span>{pendingPayment
-            ? "Lanjutkan Pembayaran"
+            ? pendingPayment.token ? "Lanjutkan Pembayaran" : "Transaksi Pending"
             : `Perpanjang Langganan Rp${currentPlanObj.price.toLocaleString("id-ID")}`}</span>
         </button>
       </div>
@@ -308,17 +367,32 @@ export default function LanggananPage() {
             <p className="font-bold">Transaksi pembayaran masih pending</p>
             <p className="text-sm mt-1">
               {pendingPayment.orderId} · {formatRupiah(pendingPayment.nominal)} · {pendingPayment.periodeDitambah}.
-              {" "}Berlaku sampai {formatFullDateID(pendingPayment.expiresAt)}. Paket aktif setelah pembayaran diverifikasi.
+              {pendingPayment.expiresAt
+                ? ` Berlaku sampai ${formatFullDateID(pendingPayment.expiresAt)}.`
+                : " Tidak tersedia sesi Snap yang dapat dilanjutkan."}
+              {" "}Paket aktif setelah pembayaran diverifikasi.
             </p>
           </div>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            {pendingPayment.token && (
+              <button
+                type="button"
+                onClick={() => pendingPayment.token && launchSnapPayment(pendingPayment.orderId, pendingPayment.token)}
+                className="kosly-btn-primary"
+              >
+                <WalletIcon className="w-4 h-4" />
+                <span>Lanjutkan Pembayaran</span>
+              </button>
+            )}
           <button
             type="button"
-            onClick={() => launchSnapPayment(pendingPayment.orderId, pendingPayment.token)}
-            className="kosly-btn-primary shrink-0"
+            onClick={handleCancelPendingPayment}
+            disabled={cancelingOrderId === pendingPayment.orderId}
+            className="kosly-btn-outline shrink-0 disabled:opacity-50"
           >
-            <WalletIcon className="w-4 h-4" />
-            <span>Lanjutkan Pembayaran</span>
+            {cancelingOrderId === pendingPayment.orderId ? "Membatalkan..." : "Batalkan Pembayaran"}
           </button>
+          </div>
         </div>
       )}
 
@@ -450,13 +524,18 @@ export default function LanggananPage() {
           </p>
           <button
             type="button"
-            onClick={() => pendingPayment
+            onClick={() => pendingPayment?.token
               ? launchSnapPayment(pendingPayment.orderId, pendingPayment.token)
-              : setSnapModalOpen(true)}
+              : pendingPayment
+                ? undefined
+                : setSnapModalOpen(true)}
+            disabled={Boolean(pendingPayment && !pendingPayment.token)}
             className="kosly-btn-primary shrink-0"
           >
             <WalletIcon className="w-4 h-4" />
-            <span>{pendingPayment ? "Lanjutkan Pembayaran" : "Perpanjang Langganan Sekarang"}</span>
+            <span>{pendingPayment
+              ? pendingPayment.token ? "Lanjutkan Pembayaran" : "Transaksi Pending"
+              : "Perpanjang Langganan Sekarang"}</span>
           </button>
         </div>
       </section>
@@ -494,6 +573,11 @@ export default function LanggananPage() {
                     const statusLower = (sp.status || "").toLowerCase();
                     const isSuccess = ["success", "paid", "settlement", "capture", "berhasil"].includes(statusLower);
                     const isPending = statusLower === "pending";
+                    const statusLabel = statusLower === "cancelled" || statusLower === "canceled"
+                      ? "Dibatalkan"
+                      : statusLower === "expired"
+                        ? "Kedaluwarsa"
+                        : "Gagal";
                     return (
                       <tr
                         key={sp.id}
@@ -513,7 +597,7 @@ export default function LanggananPage() {
                           ) : isPending ? (
                             <StatusBadge variant="jatuh_tempo" label="Pending" />
                           ) : (
-                            <StatusBadge variant="terlambat" label="Gagal" />
+                            <StatusBadge variant="terlambat" label={statusLabel} />
                           )}
                         </td>
                       </tr>
@@ -528,6 +612,11 @@ export default function LanggananPage() {
                 const statusLower = (sp.status || "").toLowerCase();
                 const isSuccess = ["success", "paid", "settlement", "capture", "berhasil"].includes(statusLower);
                 const isPending = statusLower === "pending";
+                const statusLabel = statusLower === "cancelled" || statusLower === "canceled"
+                  ? "Dibatalkan"
+                  : statusLower === "expired"
+                    ? "Kedaluwarsa"
+                    : "Gagal";
                 return (
                   <div key={sp.id} className="kosly-surface p-4 space-y-1.5 tabular-nums">
                     <div className="flex items-center justify-between gap-2">
@@ -537,7 +626,7 @@ export default function LanggananPage() {
                       ) : isPending ? (
                         <StatusBadge variant="jatuh_tempo" label="Pending" />
                       ) : (
-                        <StatusBadge variant="terlambat" label="Gagal" />
+                        <StatusBadge variant="terlambat" label={statusLabel} />
                       )}
                     </div>
                     <p className="text-[13px]" style={{ color: "var(--text-muted)" }}>

@@ -53,7 +53,13 @@ import {
 } from "@/types/kosly";
 import { useSession, signOut as betterAuthSignOut } from "@/lib/auth-client";
 import { deriveRoomStatuses } from "@/lib/room-status";
-import { dueDateForPeriod, getMoveInDueDay, getTenantDueDay } from "@/lib/due-date";
+import {
+  dueDateForCycle,
+  dueDateForPeriod,
+  getMoveInDueDay,
+  getTenantDueDay,
+  isDueDateWithinCycle,
+} from "@/lib/due-date";
 
 export type ThemeMode = "light" | "dark";
 
@@ -1155,7 +1161,7 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
         nama: payload.nama.trim(),
         noWa: payload.noWa.trim(),
         tglMasuk: payload.tglMasuk,
-        hariJatuhTempo: getMoveInDueDay(payload.tglMasuk, property),
+        hariJatuhTempo: getMoveInDueDay(payload.tglMasuk),
         tglKeluar: null,
         catatan: payload.catatan?.trim() || undefined,
       };
@@ -1205,7 +1211,13 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
       });
       return { ok: true };
     },
-    [isReadOnly, property.aturanDenda, rooms, tenants, showToast]
+    [
+      isReadOnly,
+      property,
+      rooms,
+      tenants,
+      showToast,
+    ]
   );
 
   const updateTenant = useCallback(
@@ -1662,8 +1674,8 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(payload.periode)) {
         return { ok: false, error: "Periode tagihan tidak valid." };
       }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.jatuhTempo) || payload.jatuhTempo.slice(0, 7) !== payload.periode) {
-        return { ok: false, error: "Tanggal jatuh tempo harus berada dalam periode tagihan." };
+      if (!isDueDateWithinCycle(payload.periode, payload.jatuhTempo, payload.siklusSewa)) {
+        return { ok: false, error: "Tanggal jatuh tempo harus berada dalam rentang siklus tagihan." };
       }
       const room = rooms.find((r) => r.id === tenant.roomId);
       if (!room) {
@@ -1784,10 +1796,12 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
 
           runningSeq += 1;
           createdCount += 1;
-          const jatuhTempo = dueDateForPeriod(
-            periode,
-            getTenantDueDay(tenant, prev.data.property)
-          );
+          const dueDay = prev.data.property.modeJatuhTempo === "tanggal_masuk"
+            ? getTenantDueDay(tenant, prev.data.property)
+            : prev.data.property.tanggalJatuhTempoDefault ?? 10;
+          const jatuhTempo = prev.data.property.modeJatuhTempo === "tanggal_masuk"
+            ? dueDateForCycle(periode, dueDay, siklusSewa)
+            : dueDateForPeriod(periode, dueDay);
           const diff = diffCalendarDays(getWIBToday(), jatuhTempo);
           const isPastDue = diff > 0;
           const hargaSewaDasar = room.harga * multiplier;

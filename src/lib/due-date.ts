@@ -1,4 +1,11 @@
-import { KosProperty, TenantRecord } from "@/types/kosly";
+import type { BillingCycle, KosProperty, TenantRecord } from "@/types/kosly";
+
+const CYCLE_MONTHS: Record<BillingCycle, number> = {
+  bulanan: 1,
+  "3_bulanan": 3,
+  "6_bulanan": 6,
+  tahunan: 12,
+};
 
 type DueDateSettings = Pick<
   KosProperty,
@@ -15,23 +22,22 @@ function dayFromDate(date: string): number | null {
 }
 
 export function getTenantDueDay(
-  tenant: Pick<TenantRecord, "hariJatuhTempo">,
+  tenant: Pick<TenantRecord, "hariJatuhTempo" | "tglMasuk">,
   settings: DueDateSettings
 ): number {
   if (settings.modeJatuhTempo === "tanggal_masuk") {
-    return Math.min(31, Math.max(1, tenant.hariJatuhTempo));
+    const storedDay = tenant.hariJatuhTempo;
+    return Number.isInteger(storedDay) && storedDay >= 1 && storedDay <= 31
+      ? storedDay
+      : dayFromDate(tenant.tglMasuk) ?? 10;
   }
   return Math.min(31, Math.max(1, settings.tanggalJatuhTempoDefault ?? 10));
 }
 
 export function getMoveInDueDay(
-  moveInDate: string,
-  settings: DueDateSettings
+  moveInDate: string
 ): number {
-  if (settings.modeJatuhTempo === "tanggal_masuk") {
-    return dayFromDate(moveInDate) ?? Math.min(31, Math.max(1, settings.tanggalJatuhTempoDefault ?? 10));
-  }
-  return Math.min(31, Math.max(1, settings.tanggalJatuhTempoDefault ?? 10));
+  return dayFromDate(moveInDate) ?? 10;
 }
 
 export function dueDateForPeriod(period: string, day: number): string {
@@ -43,4 +49,41 @@ export function dueDateForPeriod(period: string, day: number): string {
   }
   const lastDay = new Date(year, month, 0).getDate();
   return `${yearText}-${monthText}-${String(Math.min(lastDay, Math.max(1, day))).padStart(2, "0")}`;
+}
+
+function periodAfterMonths(period: string, months: number): string {
+  const [yearText, monthText] = period.split("-");
+  const year = Number(yearText);
+  const month = Number(monthText);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+    throw new Error("Periode tagihan tidak valid.");
+  }
+  const date = new Date(Date.UTC(year, month - 1 + months, 1));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+export function dueDateForCycle(
+  period: string,
+  day: number,
+  cycle: BillingCycle
+): string {
+  return dueDateForPeriod(periodAfterMonths(period, CYCLE_MONTHS[cycle]), day);
+}
+
+export function isDueDateWithinCycle(
+  period: string,
+  dueDate: string,
+  cycle: string
+): boolean {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period) || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+    return false;
+  }
+  const months = CYCLE_MONTHS[cycle as BillingCycle];
+  if (!months) return false;
+  const parsedDate = new Date(`${dueDate}T00:00:00Z`);
+  if (Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== dueDate) {
+    return false;
+  }
+  const lastPeriod = periodAfterMonths(period, months);
+  return dueDate >= `${period}-01` && dueDate <= dueDateForPeriod(lastPeriod, 31);
 }

@@ -251,6 +251,44 @@ export async function checkMidtransTransactionStatus(orderId: string) {
   }
 }
 
+export async function cancelMidtransTransaction(orderId: string) {
+  const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim().replace(/^['"]|['"]$/g, "");
+  const baseUrl = isMidtransProduction()
+    ? "https://api.midtrans.com"
+    : "https://api.sandbox.midtrans.com";
+  if (!serverKey || serverKey === "your-midtrans-server-key") {
+    throw new Error("MIDTRANS_SERVER_KEY belum dikonfigurasi untuk membatalkan transaksi.");
+  }
+
+  const response = await fetch(
+    `${baseUrl}/v2/${encodeURIComponent(orderId)}/cancel`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Basic ${Buffer.from(`${serverKey}:`).toString("base64")}`,
+      },
+      signal: AbortSignal.timeout(15000),
+    }
+  );
+  const responseText = await response.text();
+  let data: Record<string, unknown> = {};
+  try {
+    data = JSON.parse(responseText);
+  } catch {
+    data = { message: responseText || response.statusText };
+  }
+  if (!response.ok) {
+    const message = typeof data.status_message === "string"
+      ? data.status_message
+      : typeof data.message === "string"
+        ? data.message
+        : `HTTP ${response.status}`;
+    throw new Error(`Midtrans menolak pembatalan transaksi: ${message}`);
+  }
+  return data;
+}
+
 export function mapMidtransTransactionStatus(
   transactionStatus: unknown
 ): "success" | "pending" | "failed" {

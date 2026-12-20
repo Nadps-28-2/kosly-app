@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { useKosly } from "@/context/KoslyContext";
 import { AVAILABLE_PERIODS } from "@/data/mockKosly";
 import {
@@ -16,7 +16,26 @@ import {
   ManagedInvoiceView,
 } from "@/types/kosly";
 import { XIcon } from "@/components/Icons";
-import { dueDateForPeriod, getTenantDueDay } from "@/lib/due-date";
+import {
+  dueDateForCycle,
+  dueDateForPeriod,
+  getTenantDueDay,
+  isDueDateWithinCycle,
+} from "@/lib/due-date";
+
+function defaultManagedDueDate(
+  period: string,
+  cycle: BillingCycle,
+  tenant: { hariJatuhTempo: number; tglMasuk: string } | undefined,
+  property: ReturnType<typeof useKosly>["property"]
+) {
+  const day = property.modeJatuhTempo === "tanggal_masuk" && tenant
+    ? getTenantDueDay(tenant, property)
+    : property.tanggalJatuhTempoDefault ?? 10;
+  return property.modeJatuhTempo === "tanggal_masuk"
+    ? dueDateForCycle(period, day, cycle)
+    : dueDateForPeriod(period, day);
+}
 
 export function CreateManagedInvoiceModal({
   open,
@@ -35,24 +54,20 @@ export function CreateManagedInvoiceModal({
   const [biayaTambahanLabel, setBiayaTambahanLabel] = useState("");
   const [biayaTambahan, setBiayaTambahan] = useState("0");
   const [diskon, setDiskon] = useState("0");
-  const [jatuhTempo, setJatuhTempo] = useState(() =>
-    dueDateForPeriod(
-      getCurrentWIBPeriod(),
-      activeTenants[0]
-        ? getTenantDueDay(activeTenants[0], property)
-        : property.tanggalJatuhTempoDefault ?? 10
-    )
-  );
+  const [dueDateOverride, setDueDateOverride] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const selectedTenant = activeTenants.find((t) => t.id === tenantId);
-  const dueDay = selectedTenant
+  const jatuhTempo = dueDateOverride ?? defaultManagedDueDate(
+    periode,
+    siklusSewa,
+    selectedTenant,
+    property
+  );
+  const dueDay = selectedTenant && property.modeJatuhTempo === "tanggal_masuk"
     ? getTenantDueDay(selectedTenant, property)
     : property.tanggalJatuhTempoDefault ?? 10;
-  useEffect(() => {
-    setJatuhTempo(dueDateForPeriod(periode, dueDay));
-  }, [periode, dueDay]);
 
   if (!open) return null;
 
@@ -64,10 +79,19 @@ export function CreateManagedInvoiceModal({
   const extraFee = Math.max(0, Number(biayaTambahan) || 0);
   const discountVal = Math.max(0, Number(diskon) || 0);
   const totalPreview = Math.max(0, basePrice + extraFee - discountVal);
+  const handleClose = () => {
+    setDueDateOverride(null);
+    setError(null);
+    onClose();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!isDueDateWithinCycle(periode, jatuhTempo, siklusSewa)) {
+      setError("Tanggal jatuh tempo harus berada dalam rentang siklus tagihan.");
+      return;
+    }
     setSaving(true);
     try {
       const res = await createManagedInvoice({
@@ -83,7 +107,7 @@ export function CreateManagedInvoiceModal({
         setError(res.error ?? "Gagal membuat tagihan.");
         return;
       }
-      onClose();
+      handleClose();
     } catch (error) {
       setError(error instanceof Error ? error.message : "Gagal membuat tagihan.");
     } finally {
@@ -114,7 +138,7 @@ export function CreateManagedInvoiceModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             className="p-2 rounded-[10px] border cursor-pointer"
             style={{ borderColor: "var(--border-color)", color: "var(--text-muted)" }}
             aria-label="Tutup jendela"
@@ -144,7 +168,10 @@ export function CreateManagedInvoiceModal({
             <select
               id="minv-tenant"
               value={tenantId}
-              onChange={(e) => setTenantId(e.target.value)}
+              onChange={(e) => {
+                setTenantId(e.target.value);
+                setDueDateOverride(null);
+              }}
               required
               className="kosly-input font-semibold"
             >
@@ -168,7 +195,10 @@ export function CreateManagedInvoiceModal({
               <select
                 id="minv-periode"
                 value={periode}
-                onChange={(e) => setPeriode(e.target.value)}
+                onChange={(e) => {
+                  setPeriode(e.target.value);
+                  setDueDateOverride(null);
+                }}
                 className="kosly-input font-semibold"
               >
                 {AVAILABLE_PERIODS.map((p) => (
@@ -186,7 +216,10 @@ export function CreateManagedInvoiceModal({
               <select
                 id="minv-siklus"
                 value={siklusSewa}
-                onChange={(e) => setSiklusSewa(e.target.value as BillingCycle)}
+                onChange={(e) => {
+                  setSiklusSewa(e.target.value as BillingCycle);
+                  setDueDateOverride(null);
+                }}
                 className="kosly-input font-semibold"
               >
                 {(Object.keys(BILLING_CYCLE_LABELS) as BillingCycle[]).map(
@@ -255,14 +288,14 @@ export function CreateManagedInvoiceModal({
                 id="minv-due"
                 type="date"
                 value={jatuhTempo}
-                onChange={(e) => setJatuhTempo(e.target.value)}
+                onChange={(e) => setDueDateOverride(e.target.value)}
                 required
                 className="kosly-input tabular-nums"
               />
               <p className="mt-1 text-[12px]" style={{ color: "var(--text-muted)" }}>
                 Acuan: {property.modeJatuhTempo === "serentak"
                   ? `tanggal serentak Pengaturan (${dueDay})`
-                  : `tanggal penghuni / fallback data lama (${dueDay})`}. Tanggal ini dapat diubah khusus untuk tagihan ini.
+                  : `tanggal masuk penghuni + siklus sewa (tanggal ${dueDay})`}. Tanggal dapat di-override untuk tagihan ini.
               </p>
             </div>
           </div>
@@ -300,7 +333,7 @@ export function CreateManagedInvoiceModal({
           </div>
 
           <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
-            <button type="button" onClick={onClose} className="kosly-btn-outline">
+            <button type="button" onClick={handleClose} className="kosly-btn-outline">
               Batal
             </button>
             <button
@@ -324,21 +357,32 @@ export function EditManagedInvoiceModal({
   invoice: ManagedInvoiceView | null;
   onClose: () => void;
 }) {
-  const { updateManagedInvoice, isReadOnly } = useKosly();
+  const { updateManagedInvoice, isReadOnly, tenants, property } = useKosly();
   const [periode, setPeriode] = useState(invoice?.periode ?? "");
   const [siklusSewa, setSiklusSewa] = useState<BillingCycle>(invoice?.siklusSewa ?? "bulanan");
   const [biayaTambahanLabel, setBiayaTambahanLabel] = useState(invoice?.biayaTambahanLabel ?? "");
   const [biayaTambahan, setBiayaTambahan] = useState(String(invoice?.biayaTambahan ?? 0));
   const [diskon, setDiskon] = useState(String(invoice?.diskon ?? 0));
-  const [jatuhTempo, setJatuhTempo] = useState(invoice?.jatuhTempo ?? "");
+  const [dueDateOverride, setDueDateOverride] = useState<string | null>(invoice?.jatuhTempo ?? null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   if (!invoice) return null;
+  const tenant = tenants.find((item) => item.id === invoice.tenantId);
+  const jatuhTempo = dueDateOverride ?? defaultManagedDueDate(
+    periode,
+    siklusSewa,
+    tenant,
+    property
+  );
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setError(null);
+    if (!isDueDateWithinCycle(periode, jatuhTempo, siklusSewa)) {
+      setError("Tanggal jatuh tempo harus berada dalam rentang siklus tagihan.");
+      return;
+    }
     setSaving(true);
     try {
       const result = await updateManagedInvoice(invoice.id, {
@@ -390,7 +434,7 @@ export function EditManagedInvoiceModal({
                 onChange={(event) => {
                   const nextPeriod = event.target.value;
                   setPeriode(nextPeriod);
-                  setJatuhTempo(dueDateForPeriod(nextPeriod, Number(jatuhTempo.slice(-2)) || 1));
+                  setDueDateOverride(null);
                 }}
                 className="kosly-input"
               >
@@ -399,7 +443,10 @@ export function EditManagedInvoiceModal({
             </div>
             <div>
               <label htmlFor="edit-minv-cycle" className="block text-[14px] font-semibold mb-1.5">Siklus sewa</label>
-              <select id="edit-minv-cycle" value={siklusSewa} onChange={(event) => setSiklusSewa(event.target.value as BillingCycle)} className="kosly-input">
+              <select id="edit-minv-cycle" value={siklusSewa} onChange={(event) => {
+                setSiklusSewa(event.target.value as BillingCycle);
+                setDueDateOverride(null);
+              }} className="kosly-input">
                 {(Object.keys(BILLING_CYCLE_LABELS) as BillingCycle[]).map((cycle) => <option key={cycle} value={cycle}>{BILLING_CYCLE_LABELS[cycle]}</option>)}
               </select>
             </div>
@@ -417,8 +464,12 @@ export function EditManagedInvoiceModal({
             </div>
             <div>
               <label htmlFor="edit-minv-due" className="block text-[14px] font-semibold mb-1.5">Tanggal jatuh tempo</label>
-              <input id="edit-minv-due" type="date" value={jatuhTempo} onChange={(event) => setJatuhTempo(event.target.value)} required className="kosly-input tabular-nums" />
-              <p className="mt-1 text-[12px]" style={{ color: "var(--text-muted)" }}>Override khusus tagihan ini.</p>
+              <input id="edit-minv-due" type="date" value={jatuhTempo} onChange={(event) => setDueDateOverride(event.target.value)} required className="kosly-input tabular-nums" />
+                <p className="mt-1 text-[12px]" style={{ color: "var(--text-muted)" }}>
+                  {property.modeJatuhTempo === "serentak"
+                    ? "Acuan due-day properti; tanggal dapat di-override untuk tagihan ini."
+                    : "Acuan tanggal masuk penghuni + siklus sewa; tanggal dapat di-override untuk tagihan ini."}
+                </p>
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">

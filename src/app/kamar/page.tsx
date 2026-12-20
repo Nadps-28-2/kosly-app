@@ -1112,10 +1112,7 @@ function TenantFormModal({
       return;
     }
 
-    const parsedDue = getMoveInDueDay(tglMasuk, {
-      modeJatuhTempo: dueMode,
-      tanggalJatuhTempoDefault: defaultDueDay,
-    });
+    const parsedDue = getMoveInDueDay(tglMasuk);
 
     if (mode === "add") {
       setSaving(true);
@@ -1318,7 +1315,7 @@ function TenantFormModal({
             <p className="font-semibold">
               Jatuh tempo berikutnya: setiap tanggal {tenant && dueMode === "tanggal_masuk"
                 ? getTenantDueDay(tenant, { modeJatuhTempo: dueMode, tanggalJatuhTempoDefault: defaultDueDay })
-                : getMoveInDueDay(tglMasuk, { modeJatuhTempo: dueMode, tanggalJatuhTempoDefault: defaultDueDay })}
+                : getMoveInDueDay(tglMasuk)}
             </p>
             <p className="mt-1" style={{ color: "var(--text-muted)" }}>
               {dueMode === "serentak"

@@ -15,6 +15,7 @@ import {
 } from "@/db/schema";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 import { deriveRoomStatuses } from "@/lib/room-status";
+import { isDueDateWithinCycle } from "@/lib/due-date";
 import type {
   InvoiceRecord,
   ManagedInvoice,
@@ -602,8 +603,9 @@ export async function POST(request: Request) {
           : null;
         const period = requiredText(row, "periode", 7);
         const dueDate = dateValue(row, "jatuhTempo")!;
-        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period) || dueDate.slice(0, 7) !== period) {
-          throw new RequestError("Tanggal jatuh tempo harus berada dalam periode tagihan.", 400);
+        const cycle = requiredText(row, "siklusSewa", 30);
+        if (!isDueDateWithinCycle(period, dueDate, cycle)) {
+          throw new RequestError("Tanggal jatuh tempo harus berada dalam rentang siklus tagihan.", 400);
         }
         return {
           id: relationId(managedMap, row.id, "managedInvoice.id"),
@@ -611,7 +613,7 @@ export async function POST(request: Request) {
           tenantId: relationId(tenantMap, row.tenantId, "managedInvoice.tenantId"),
           roomId: relationId(roomMap, row.roomId, "managedInvoice.roomId"),
           periode: period,
-          siklusSewa: requiredText(row, "siklusSewa", 30),
+          siklusSewa: cycle,
           hargaSewaDasar: String(numericValue(row, "hargaSewaDasar")!),
           biayaTambahanLabel: optionalText(row, "biayaTambahanLabel", 255),
           biayaTambahan: String(numericValue(row, "biayaTambahan", true) ?? 0),
@@ -933,10 +935,8 @@ export async function PATCH(request: Request) {
       const dueDate = input.jatuhTempo === undefined
         ? String(current.jatuhTempo).slice(0, 10)
         : dateValue(input, "jatuhTempo")!;
-      const dueDay = Number(dueDate.slice(-2));
-      const dayInPeriod = new Date(Number(period.slice(0, 4)), Number(period.slice(5, 7)), 0).getDate();
-      if (dueDay > dayInPeriod) {
-        throw new RequestError("Tanggal jatuh tempo harus berada dalam periode tagihan.", 400);
+      if (!isDueDateWithinCycle(period, dueDate, cycle)) {
+        throw new RequestError("Tanggal jatuh tempo harus berada dalam rentang siklus tagihan.", 400);
       }
       const base = Number(invoice.roomPrice) * multiplierByCycle[cycle];
       const existingFine = Math.max(
@@ -1063,9 +1063,7 @@ export async function PATCH(request: Request) {
       if (tenantInput.tglMasuk !== undefined) {
         const moveInDate = dateValue(tenantInput, "tglMasuk")!;
         update.tglMasuk = moveInDate;
-        if (property.modeJatuhTempo === "tanggal_masuk") {
-          update.hariJatuhTempo = Number(moveInDate.slice(-2));
-        }
+        update.hariJatuhTempo = Number(moveInDate.slice(-2));
       }
       if (tenantInput.tglKeluar !== undefined) update.tglKeluar = dateValue(tenantInput, "tglKeluar", true);
       if (tenantInput.catatan !== undefined) update.catatan = optionalText(tenantInput, "catatan", 2000);

@@ -67,14 +67,20 @@ export async function GET(request: Request) {
         const midtransStatus = await checkMidtransTransactionStatus(
           p.midtransOrderId
         );
-        const newStatus = mapMidtransTransactionStatus(
-          midtransStatus.transaction_status
-        );
+        const remoteStatus = String(midtransStatus.transaction_status || "").toLowerCase();
+        const mappedStatus = mapMidtransTransactionStatus(remoteStatus);
+        const newStatus =
+          remoteStatus === "cancel" ? "cancelled" :
+          remoteStatus === "expire" ? "expired" :
+          mappedStatus === "pending" && p.expiresAt && p.expiresAt.getTime() <= Date.now()
+            ? "expired"
+            : mappedStatus;
 
         await database
           .update(subscriptionPayments)
           .set({
             status: newStatus,
+            snapToken: newStatus === "pending" ? p.snapToken : null,
             metode: midtransStatus.payment_type
               ? midtransStatus.payment_type.toUpperCase()
               : p.metode,
@@ -103,11 +109,7 @@ export async function GET(request: Request) {
       .orderBy(desc(subscriptionPayments.dibayarPada));
     const now = Date.now();
     const pendingPayment = payments.find(
-      (payment) =>
-        payment.status.toLowerCase() === "pending" &&
-        payment.snapToken &&
-        payment.expiresAt &&
-        payment.expiresAt.getTime() > now
+      (payment) => payment.status.toLowerCase() === "pending"
     );
 
     const [prop] = await database
@@ -156,7 +158,9 @@ export async function GET(request: Request) {
       pendingPayment: pendingPayment
         ? {
             orderId: pendingPayment.midtransOrderId,
-            token: pendingPayment.snapToken,
+            token: pendingPayment.expiresAt && pendingPayment.expiresAt.getTime() > now
+              ? pendingPayment.snapToken
+              : null,
             expiresAt: pendingPayment.expiresAt,
             nominal: Number(pendingPayment.nominal),
             periodeDitambah: pendingPayment.periodeDitambah,
