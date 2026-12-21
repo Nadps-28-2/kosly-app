@@ -125,7 +125,11 @@ export function InteractiveWalkthrough({
           document.querySelectorAll<HTMLElement>(`[data-tour="${key}"]`)
         ).find((element) => {
           if (!isVisible(element)) return false;
-          if (!isMobile || step.key !== "navigate-rooms") return true;
+          if (!isMobile || step.key !== "navigate-settings") return true;
+          const settingsDrawer = element.closest<HTMLElement>(
+            '[data-tour-scope="settings-drawer"]'
+          );
+          if (settingsDrawer) return isVisible(settingsDrawer);
           const rect = element.getBoundingClientRect();
           const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
           return (

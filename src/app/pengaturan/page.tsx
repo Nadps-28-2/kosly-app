@@ -223,6 +223,7 @@ export default function PengaturanPage() {
       }
     );
     if (!saved) return;
+    window.dispatchEvent(new Event("kosly:onboarding-due-settings-saved"));
     showToast({ title: "Pengaturan kos diperbarui", detail: "Perubahan informasi kos dan aturan denda berhasil disimpan.", tone: "success" });
   };
 
@@ -346,6 +347,7 @@ export default function PengaturanPage() {
                 </label>
                 <select
                   id="set-due-mode"
+                  data-tour="due-mode-options"
                   value={modeJatuhTempo}
                   disabled={isReadOnly}
                   onChange={(e) => setModeJatuhTempo(e.target.value as "serentak" | "tanggal_masuk")}
@@ -556,7 +558,12 @@ export default function PengaturanPage() {
             )}
 
             <div className="flex justify-end">
-              <button type="submit" disabled={isReadOnly} className="kosly-btn-primary">
+              <button
+                type="submit"
+                data-tour="due-mode-save"
+                disabled={isReadOnly}
+                className="kosly-btn-primary"
+              >
                 Simpan Pengaturan Kos
               </button>
             </div>
