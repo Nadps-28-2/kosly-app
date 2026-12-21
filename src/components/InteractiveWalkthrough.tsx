@@ -64,6 +64,8 @@ export function InteractiveWalkthrough({
   const [position, setPosition] = useState<TooltipPosition | null>(null);
   const [spotlightRect, setSpotlightRect] = useState<SpotlightRect | null>(null);
   const [mobileKeyboardInset, setMobileKeyboardInset] = useState(0);
+  const [modalAware, setModalAware] = useState(false);
+  const [modalDockBottom, setModalDockBottom] = useState(8);
   const desktopCardRef = useRef<HTMLDivElement>(null);
   const mobileCardRef = useRef<HTMLDivElement>(null);
 
@@ -104,6 +106,7 @@ export function InteractiveWalkthrough({
       }
     >();
     let activeTarget: HTMLElement | null = null;
+    let activeDialog: HTMLElement | null = null;
 
     const snapshot = (element: HTMLElement) => {
       if (!snapshots.has(element)) {
@@ -146,6 +149,13 @@ export function InteractiveWalkthrough({
       return null;
     };
 
+    const findActiveDialog = () =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '[role="dialog"][aria-modal="true"]:not([data-tour-ui])'
+        )
+      ).find(isVisible) ?? null;
+
     const allowInteraction = (root: HTMLElement | null) => {
       if (!root) return;
       const elements = [root, ...root.querySelectorAll<HTMLElement>("*")];
@@ -156,6 +166,28 @@ export function InteractiveWalkthrough({
     };
 
     const applyBlocking = () => {
+      activeDialog = findActiveDialog();
+      setModalAware((previous) =>
+        previous !== Boolean(activeDialog) ? Boolean(activeDialog) : previous
+      );
+      if (activeDialog && window.matchMedia("(max-width: 767px)").matches) {
+        const dialogSurface = activeDialog.firstElementChild as HTMLElement | null;
+        const surfaceTop =
+          dialogSurface?.getBoundingClientRect().top ??
+          activeDialog.getBoundingClientRect().top;
+        const minBottom = mobileKeyboardInset + 8;
+        const maxBottom = Math.max(minBottom, window.innerHeight - 64);
+        const nextBottom = Math.min(
+          maxBottom,
+          Math.max(minBottom, window.innerHeight - surfaceTop + 8)
+        );
+        setModalDockBottom((previous) =>
+          Math.abs(previous - nextBottom) < 1 ? previous : nextBottom
+        );
+      } else {
+        setModalDockBottom(8);
+      }
+
       const pageElements = document.body.querySelectorAll<HTMLElement>("*");
       for (const element of pageElements) {
         if (element.closest("[data-tour-ui]")) continue;
@@ -167,11 +199,16 @@ export function InteractiveWalkthrough({
       );
       for (const element of tourElements) {
         snapshot(element);
-        element.style.pointerEvents = "auto";
+        element.style.pointerEvents = activeDialog
+          ? element.matches("[data-tour-dismiss]")
+            ? "auto"
+            : "none"
+          : "auto";
       }
 
       const nextTarget = findTarget();
       const nextScope = nextTarget?.closest<HTMLElement>("[data-tour-scope]") ?? null;
+      allowInteraction(activeDialog);
       allowInteraction(nextScope);
       allowInteraction(nextTarget);
 
@@ -231,7 +268,13 @@ export function InteractiveWalkthrough({
 
     applyBlocking();
     const observer = new MutationObserver(applyBlocking);
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["aria-modal", "class", "role"],
+    });
+    const visualViewport = window.visualViewport;
     const updateSpotlight = () => {
       if (!activeTarget || !document.body.contains(activeTarget)) return;
       const rect = activeTarget.getBoundingClientRect();
@@ -255,11 +298,13 @@ export function InteractiveWalkthrough({
     };
     window.addEventListener("scroll", updateSpotlight, { passive: true });
     window.addEventListener("resize", applyBlocking);
+    visualViewport?.addEventListener("resize", applyBlocking);
 
     return () => {
       observer.disconnect();
       window.removeEventListener("scroll", updateSpotlight);
       window.removeEventListener("resize", applyBlocking);
+      visualViewport?.removeEventListener("resize", applyBlocking);
       for (const [element, previous] of snapshots) {
         element.style.pointerEvents = previous.pointerEvents;
         element.style.position = previous.position;
@@ -269,7 +314,7 @@ export function InteractiveWalkthrough({
         element.style.paddingBottom = previous.paddingBottom;
       }
     };
-  }, [open, refreshKey, step.key, step.targetKeys]);
+  }, [mobileKeyboardInset, open, refreshKey, step.key, step.targetKeys]);
 
   useEffect(() => {
     if (!open || !target) return;
@@ -423,6 +468,7 @@ export function InteractiveWalkthrough({
         return;
       }
       if (event.key !== "Tab") return;
+      if (modalAware) return;
 
       const scope = target?.closest<HTMLElement>("[data-tour-scope]");
       const scopeFocusable = scope
@@ -451,7 +497,7 @@ export function InteractiveWalkthrough({
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onSkip, open, target]);
+  }, [modalAware, onSkip, open, target]);
 
   const targetReady = step.isSummary || Boolean(target);
   const positionMatchesTarget = target !== null && position?.target === target;
@@ -500,6 +546,25 @@ export function InteractiveWalkthrough({
         },
       ]
     : [{ top: 0, left: 0, width: "100vw", height: "100dvh" }];
+  const renderModalDock = (titleId: string) => (
+    <div className="flex h-[48px] min-w-0 items-center gap-2">
+      <p
+        id={titleId}
+        className="line-clamp-1 min-w-0 flex-1 text-[11px] leading-snug text-[var(--text-primary)]"
+      >
+        {step.description}
+      </p>
+      <button
+        type="button"
+        data-tour-dismiss
+        onClick={onSkip}
+        className="inline-flex min-h-[32px] shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-[var(--border-color)] bg-[var(--bg-page)] px-2.5 text-[11px] font-semibold text-[var(--text-primary)]"
+        style={{ pointerEvents: "auto" }}
+      >
+        Lewati panduan
+      </button>
+    </div>
+  );
   const renderCard = (titleId: string) => (
     <>
       <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--brand-secondary)]">
@@ -545,7 +610,7 @@ export function InteractiveWalkthrough({
 
   return (
     <>
-      {backdropPanels.map((panel, index) => (
+      {!modalAware && backdropPanels.map((panel, index) => (
         <div
           key={index}
           data-tour-ui
@@ -558,13 +623,19 @@ export function InteractiveWalkthrough({
         ref={desktopCardRef}
         data-tour-ui
         role="dialog"
-        aria-modal="true"
+        aria-modal={!modalAware}
         aria-labelledby="interactive-tour-title-desktop"
-        className={`fixed z-[100] hidden max-h-[calc(100dvh-100px)] w-[min(320px,calc(100vw-24px))] overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-page)] p-4 shadow-2xl md:block ${
-          step.isSummary ? "left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" : ""
+        className={`fixed z-[100] hidden w-[min(360px,calc(100vw-24px))] rounded-xl border border-[var(--border-color)] bg-[var(--bg-page)] shadow-2xl md:block ${
+          modalAware
+            ? "right-4 bottom-4 max-h-[76px] overflow-hidden px-3 py-2"
+            : `max-h-[calc(100dvh-100px)] overflow-y-auto p-4 ${
+                step.isSummary ? "left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" : ""
+              }`
         }`}
         style={
-          step.isSummary
+          modalAware
+            ? { pointerEvents: "none" }
+            : step.isSummary
             ? undefined
             : {
                 top: positionMatchesTarget ? position.top : 12,
@@ -573,30 +644,37 @@ export function InteractiveWalkthrough({
               }
         }
       >
-        {renderCard("interactive-tour-title-desktop")}
+        {modalAware
+          ? renderModalDock("interactive-tour-title-desktop")
+          : renderCard("interactive-tour-title-desktop")}
       </div>
       <div
         ref={mobileCardRef}
         data-tour-ui
         role="dialog"
-        aria-modal="true"
+        aria-modal={!modalAware}
         aria-labelledby="interactive-tour-title-mobile"
-        className={`fixed inset-x-3 z-[100] overflow-y-auto rounded-2xl border border-[var(--border-color)] bg-[var(--bg-page)] shadow-2xl md:hidden ${
-          compactMobileCard
-            ? "p-3"
-            : "max-h-[min(42dvh,320px)] p-4"
-        } ${
-          step.isSummary ? "top-1/2 -translate-y-1/2" : ""
+        className={`fixed inset-x-3 z-[100] rounded-2xl border border-[var(--border-color)] bg-[var(--bg-page)] shadow-2xl md:hidden ${
+          modalAware
+            ? "max-h-[76px] overflow-hidden px-3 py-2"
+            : `overflow-y-auto ${
+                compactMobileCard ? "p-3" : "max-h-[min(42dvh,320px)] p-4"
+              } ${step.isSummary ? "top-1/2 -translate-y-1/2" : ""}`
         }`}
         style={{
-          bottom: step.isSummary
-            ? undefined
-            : `calc(${mobileKeyboardInset}px + env(safe-area-inset-bottom) + ${
-                clearMobileBottomNavigation ? "80px" : "8px"
-              })`,
+          bottom: modalAware
+            ? `calc(${modalDockBottom}px + env(safe-area-inset-bottom))`
+            : step.isSummary
+              ? undefined
+              : `calc(${mobileKeyboardInset}px + env(safe-area-inset-bottom) + ${
+                  clearMobileBottomNavigation ? "80px" : "8px"
+                })`,
+          ...(modalAware ? { pointerEvents: "none" as const } : {}),
         }}
       >
-        {compactMobileCard ? (
+        {modalAware ? (
+          renderModalDock("interactive-tour-title-mobile")
+        ) : compactMobileCard ? (
           <>
             <div className="flex min-w-0 items-center gap-2">
               <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-[var(--brand-secondary)]">

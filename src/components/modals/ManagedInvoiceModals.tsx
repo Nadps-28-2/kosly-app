@@ -608,9 +608,11 @@ export function BulkGenerateInvoiceModal({
 export function ManagedPayConfirmModal({
   invoice,
   onClose,
+  onPaid,
 }: {
   invoice: ManagedInvoiceView | null;
   onClose: () => void;
+  onPaid?: () => void;
 }) {
   const { markManagedInvoicePaid, isReadOnly } = useKosly();
   const [tanggalBayar, setTanggalBayar] = useState(() => new Date().toISOString().split("T")[0]);
@@ -631,6 +633,7 @@ export function ManagedPayConfirmModal({
         setError(result.error || "Pembayaran gagal disimpan.");
         return;
       }
+      onPaid?.();
       onClose();
     } catch (error) {
       setError(error instanceof Error ? error.message : "Pembayaran gagal disimpan.");

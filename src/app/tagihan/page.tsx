@@ -843,6 +843,7 @@ export default function TagihanPage() {
         key={payingManagedInvoice?.id ?? "pay-managed-closed"}
         invoice={payingManagedInvoice}
         onClose={() => setPayingManagedInvoice(null)}
+        onPaid={() => window.dispatchEvent(new Event("kosly:onboarding-invoice-paid"))}
       />
       <DigitalReceiptModal
         invoice={receiptManagedInvoice}

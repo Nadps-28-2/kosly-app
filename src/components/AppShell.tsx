@@ -319,6 +319,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (tourStatus !== "in_progress") return;
+    const handleInvoicePaid = () => {
+      if (effectiveTourStep === "check-invoice") finishTour("completed");
+    };
     const handleDueSettingsSaved = () => {
       if (effectiveTourStep === "due-mode-save") persistTourStep("add-room");
     };
@@ -331,12 +334,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener("kosly:onboarding-due-settings-saved", handleDueSettingsSaved);
     window.addEventListener("kosly:onboarding-room-saved", handleRoomSaved);
     window.addEventListener("kosly:onboarding-tenant-saved", handleTenantSaved);
+    window.addEventListener("kosly:onboarding-invoice-paid", handleInvoicePaid);
     return () => {
       window.removeEventListener("kosly:onboarding-due-settings-saved", handleDueSettingsSaved);
       window.removeEventListener("kosly:onboarding-room-saved", handleRoomSaved);
       window.removeEventListener("kosly:onboarding-tenant-saved", handleTenantSaved);
+      window.removeEventListener("kosly:onboarding-invoice-paid", handleInvoicePaid);
     };
-  }, [effectiveTourStep, persistTourStep, tourStatus]);
+  }, [effectiveTourStep, finishTour, persistTourStep, tourStatus]);
 
   useEffect(() => {
     if (tourStatus !== "in_progress" || isAuthPage || isAdminPage) return;
