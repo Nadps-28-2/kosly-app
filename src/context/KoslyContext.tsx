@@ -1037,19 +1037,17 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
       nextTheme = prev.theme === "light" ? "dark" : "light";
       try {
         localStorage.setItem(STORAGE_KEY_THEME, nextTheme);
-        if (nextTheme === "dark") {
-          document.documentElement.classList.add("dark");
-        } else {
-          document.documentElement.classList.remove("dark");
-        }
       } catch {
         // Ignore
       }
+      document.documentElement.classList.toggle("dark", nextTheme === "dark");
       return {
         ...prev,
         theme: nextTheme,
       };
     });
+    if (!activeUserId) return;
+
     applyServerRecordPatch({ property: { theme: nextTheme } }).catch((error) => {
       showToast({
         title: "Tema belum tersimpan ke akun",

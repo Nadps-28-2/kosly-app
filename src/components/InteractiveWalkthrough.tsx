@@ -60,15 +60,45 @@ export function InteractiveWalkthrough({
   const [target, setTarget] = useState<HTMLElement | null>(null);
   const [position, setPosition] = useState<TooltipPosition | null>(null);
   const [spotlightRect, setSpotlightRect] = useState<SpotlightRect | null>(null);
+  const [mobileKeyboardInset, setMobileKeyboardInset] = useState(0);
   const desktopCardRef = useRef<HTMLDivElement>(null);
   const mobileCardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open || !window.visualViewport) return;
+
+    const viewport = window.visualViewport;
+    const updateKeyboardInset = () => {
+      const inset = window.matchMedia("(max-width: 767px)").matches
+        ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
+        : 0;
+      setMobileKeyboardInset((current) =>
+        Math.abs(current - inset) < 1 ? current : inset
+      );
+    };
+
+    updateKeyboardInset();
+    viewport.addEventListener("resize", updateKeyboardInset);
+    window.addEventListener("resize", updateKeyboardInset);
+    return () => {
+      viewport.removeEventListener("resize", updateKeyboardInset);
+      window.removeEventListener("resize", updateKeyboardInset);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
 
     const snapshots = new Map<
       HTMLElement,
-      { pointerEvents: string; position: string; zIndex: string; outline: string; outlineOffset: string }
+      {
+        pointerEvents: string;
+        position: string;
+        zIndex: string;
+        outline: string;
+        outlineOffset: string;
+        paddingBottom: string;
+      }
     >();
     let activeTarget: HTMLElement | null = null;
 
@@ -80,6 +110,7 @@ export function InteractiveWalkthrough({
           zIndex: element.style.zIndex,
           outline: element.style.outline,
           outlineOffset: element.style.outlineOffset,
+          paddingBottom: element.style.paddingBottom,
         });
       }
     };
@@ -126,6 +157,19 @@ export function InteractiveWalkthrough({
       if (nextScope) {
         snapshot(nextScope);
         nextScope.style.zIndex = "90";
+        if (window.matchMedia("(max-width: 767px)").matches && nextTarget) {
+          let scrollContainer = nextTarget.parentElement;
+          while (scrollContainer && scrollContainer !== nextScope) {
+            const overflowY = window.getComputedStyle(scrollContainer).overflowY;
+            if (overflowY === "auto" || overflowY === "scroll") {
+              snapshot(scrollContainer);
+              scrollContainer.style.paddingBottom =
+                "calc(6rem + env(safe-area-inset-bottom))";
+              break;
+            }
+            scrollContainer = scrollContainer.parentElement;
+          }
+        }
       }
       if (nextTarget) {
         snapshot(nextTarget);
@@ -201,6 +245,7 @@ export function InteractiveWalkthrough({
         element.style.zIndex = previous.zIndex;
         element.style.outline = previous.outline;
         element.style.outlineOffset = previous.outlineOffset;
+        element.style.paddingBottom = previous.paddingBottom;
       }
     };
   }, [open, refreshKey, step.key, step.targetKeys]);
@@ -228,8 +273,18 @@ export function InteractiveWalkthrough({
     };
 
     const scrollTargetIntoView = () => {
-      if (targetElement.closest("[data-tour-scope]")) {
-        targetElement.scrollIntoView({ block: "center", behavior: "smooth" });
+      const scope = targetElement.closest<HTMLElement>("[data-tour-scope]");
+      if (scope) {
+        const mobileField = isMobile()
+          ? scope.querySelector<HTMLElement>("input:focus, select:focus, textarea:focus") ??
+            scope.querySelector<HTMLElement>(
+              'input:not([disabled]), select:not([disabled]), textarea:not([disabled])'
+            )
+          : null;
+        (mobileField ?? targetElement).scrollIntoView({
+          block: "center",
+          behavior: "smooth",
+        });
         return;
       }
       const fixedNavigation = targetElement.closest<HTMLElement>("nav, aside");
@@ -325,13 +380,16 @@ export function InteractiveWalkthrough({
       scrollTargetIntoView();
       positionDesktopCard();
     };
+    const visualViewport = window.visualViewport;
     window.addEventListener("scroll", handleScroll, { passive: true });
     window.addEventListener("resize", handleResize);
+    visualViewport?.addEventListener("resize", handleResize);
 
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", handleResize);
+      visualViewport?.removeEventListener("resize", handleResize);
     };
   }, [open, step.isSummary, target]);
 
@@ -376,6 +434,11 @@ export function InteractiveWalkthrough({
 
   const targetReady = step.isSummary || Boolean(target);
   const positionMatchesTarget = target !== null && position?.target === target;
+  const compactMobileCard =
+    !step.isSummary && Boolean(target?.closest("[data-tour-scope]"));
+  const mobileDescription = targetReady
+    ? step.description
+    : "Target panduan sedang dimuat. Anda dapat melewati panduan dengan aman.";
   const backdropStyle = (style: CSSProperties) => ({
     ...style,
     pointerEvents: "auto" as const,
@@ -480,14 +543,48 @@ export function InteractiveWalkthrough({
         role="dialog"
         aria-modal="true"
         aria-labelledby="interactive-tour-title-mobile"
-        className={`fixed inset-x-3 z-[100] max-h-[min(42dvh,320px)] overflow-y-auto rounded-2xl border border-[var(--border-color)] bg-[var(--bg-page)] p-4 shadow-2xl md:hidden ${
+        className={`fixed inset-x-3 z-[100] overflow-y-auto rounded-2xl border border-[var(--border-color)] bg-[var(--bg-page)] shadow-2xl md:hidden ${
+          compactMobileCard
+            ? "p-3"
+            : "max-h-[min(42dvh,320px)] p-4"
+        } ${
           step.isSummary ? "top-1/2 -translate-y-1/2" : ""
         }`}
         style={{
-          bottom: step.isSummary ? undefined : "calc(76px + env(safe-area-inset-bottom))",
+          bottom: step.isSummary
+            ? undefined
+            : `calc(${mobileKeyboardInset}px + env(safe-area-inset-bottom) + 8px)`,
         }}
       >
-        {renderCard("interactive-tour-title-mobile")}
+        {compactMobileCard ? (
+          <>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-[var(--brand-secondary)]">
+                {stepNumber}/{totalSteps}
+              </span>
+              <h2
+                id="interactive-tour-title-mobile"
+                className="line-clamp-1 min-w-0 text-[13px] font-bold text-[var(--text-primary)]"
+              >
+                {step.title}
+              </h2>
+            </div>
+            <div className="mt-1 flex items-center gap-2">
+              <p className="line-clamp-1 min-w-0 flex-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                {mobileDescription}
+              </p>
+              <button
+                type="button"
+                onClick={onSkip}
+                className="inline-flex min-h-[32px] shrink-0 items-center justify-center rounded-lg border border-[var(--border-color)] px-3 text-xs font-semibold text-[var(--text-primary)]"
+              >
+                Lewati
+              </button>
+            </div>
+          </>
+        ) : (
+          renderCard("interactive-tour-title-mobile")
+        )}
       </div>
     </>
   );
