@@ -53,6 +53,7 @@ const TOUR_STEPS: Record<TourStepKey, InteractiveWalkthroughStep> = {
     title: "Mulai dari Kamar & Penghuni",
     description: "Pilih menu Kamar & Penghuni untuk mulai menyiapkan data kos.",
     targetKeys: ["nav-rooms"],
+    secondaryActionLabel: "Ke Kamar & Penghuni",
   },
   "add-room": {
     key: "add-room",
@@ -484,6 +485,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           totalSteps={TOUR_STEP_ORDER.length}
           refreshKey={pathname}
           onTargetAction={handleTourTargetAction}
+          onSecondaryAction={() => router.push("/kamar")}
           onSkip={() => finishTour("skipped")}
           onComplete={() => finishTour("completed")}
         />

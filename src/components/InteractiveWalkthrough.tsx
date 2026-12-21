@@ -9,6 +9,7 @@ export interface InteractiveWalkthroughStep {
   description: string;
   targetKeys: string[];
   isSummary?: boolean;
+  secondaryActionLabel?: string;
 }
 
 interface InteractiveWalkthroughProps {
@@ -18,6 +19,7 @@ interface InteractiveWalkthroughProps {
   totalSteps: number;
   refreshKey: string;
   onTargetAction: (targetKey: string) => void;
+  onSecondaryAction: () => void;
   onSkip: () => void;
   onComplete: () => void;
 }
@@ -54,6 +56,7 @@ export function InteractiveWalkthrough({
   totalSteps,
   refreshKey,
   onTargetAction,
+  onSecondaryAction,
   onSkip,
   onComplete,
 }: InteractiveWalkthroughProps) {
@@ -116,10 +119,24 @@ export function InteractiveWalkthrough({
     };
 
     const findTarget = () => {
+      const isMobile = window.matchMedia("(max-width: 767px)").matches;
       for (const key of step.targetKeys) {
         const candidate = Array.from(
           document.querySelectorAll<HTMLElement>(`[data-tour="${key}"]`)
-        ).find(isVisible);
+        ).find((element) => {
+          if (!isVisible(element)) return false;
+          if (!isMobile || step.key !== "navigate-rooms") return true;
+          const rect = element.getBoundingClientRect();
+          const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+          return (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            rect.bottom > 0 &&
+            rect.right > 0 &&
+            rect.top < viewportHeight &&
+            rect.left < window.innerWidth
+          );
+        });
         if (candidate) return candidate;
       }
       return null;
@@ -434,8 +451,16 @@ export function InteractiveWalkthrough({
 
   const targetReady = step.isSummary || Boolean(target);
   const positionMatchesTarget = target !== null && position?.target === target;
+  const targetInMobileNavigation = Boolean(
+    target?.closest('nav[aria-label="Navigasi seluler"]')
+  );
+  const clearMobileBottomNavigation =
+    targetInMobileNavigation || Boolean(step.secondaryActionLabel);
   const compactMobileCard =
-    !step.isSummary && Boolean(target?.closest("[data-tour-scope]"));
+    !step.isSummary &&
+    (Boolean(target?.closest("[data-tour-scope]")) ||
+      targetInMobileNavigation ||
+      Boolean(step.secondaryActionLabel));
   const mobileDescription = targetReady
     ? step.description
     : "Target panduan sedang dimuat. Anda dapat melewati panduan dengan aman.";
@@ -493,10 +518,19 @@ export function InteractiveWalkthrough({
           Selesai
         </button>
       )}
+      {step.secondaryActionLabel && (
+        <button
+          type="button"
+          onClick={onSecondaryAction}
+          className="mt-3 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-[var(--brand-secondary)] px-4 text-xs font-bold text-white"
+        >
+          {step.secondaryActionLabel}
+        </button>
+      )}
       <button
         type="button"
         onClick={onSkip}
-        className="mt-3 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg border border-[var(--border-color)] px-4 text-xs font-semibold text-[var(--text-primary)]"
+        className="mt-2 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg border border-[var(--border-color)] px-4 text-xs font-semibold text-[var(--text-primary)]"
       >
         Lewati panduan
       </button>
@@ -553,7 +587,9 @@ export function InteractiveWalkthrough({
         style={{
           bottom: step.isSummary
             ? undefined
-            : `calc(${mobileKeyboardInset}px + env(safe-area-inset-bottom) + 8px)`,
+            : `calc(${mobileKeyboardInset}px + env(safe-area-inset-bottom) + ${
+                clearMobileBottomNavigation ? "80px" : "8px"
+              })`,
         }}
       >
         {compactMobileCard ? (
@@ -573,10 +609,19 @@ export function InteractiveWalkthrough({
               <p className="line-clamp-1 min-w-0 flex-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
                 {mobileDescription}
               </p>
+              {step.secondaryActionLabel && (
+                <button
+                  type="button"
+                  onClick={onSecondaryAction}
+                  className="inline-flex min-h-[32px] shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-[var(--brand-secondary)] px-2.5 text-[11px] font-bold text-white"
+                >
+                  {step.secondaryActionLabel}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onSkip}
-                className="inline-flex min-h-[32px] shrink-0 items-center justify-center rounded-lg border border-[var(--border-color)] px-3 text-xs font-semibold text-[var(--text-primary)]"
+                className="inline-flex min-h-[32px] shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-[var(--border-color)] px-2.5 text-[11px] font-semibold text-[var(--text-primary)]"
               >
                 Lewati
               </button>
