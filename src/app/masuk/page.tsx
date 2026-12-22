@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useKosly } from "@/context/KoslyContext";
 import { KoslyLogo } from "@/components/KoslyLogo";
@@ -303,34 +304,93 @@ export default function MasukPage() {
 
   return (
     <div
-      className="min-h-screen flex flex-col justify-between px-4 py-6 sm:px-6"
+      className="min-h-screen bg-[var(--bg-subtle)] lg:grid lg:grid-cols-[minmax(0,1.08fr)_minmax(440px,0.92fr)]"
       style={{ backgroundColor: "var(--bg-subtle)" }}
     >
-      <div className="max-w-md w-full mx-auto flex items-center justify-between">
-        <Link href="/" className="no-underline" aria-label="Beranda Kosly">
-          <KoslyLogo />
-        </Link>
-        <button
-          type="button"
-          onClick={toggleTheme}
-          className="kosly-btn-outline-sm"
-          aria-label="Ganti tampilan warna"
+      <section className="relative hidden min-h-screen overflow-hidden bg-[#073b30] text-white lg:sticky lg:top-0 lg:h-screen lg:flex lg:flex-col lg:justify-between lg:p-12 xl:p-16">
+        <Image
+          src="/dashboard.png"
+          alt=""
+          fill
+          priority
+          sizes="(min-width: 1024px) 55vw, 0px"
+          className="object-cover object-center"
+        />
+        <div className="absolute inset-0 bg-gradient-to-br from-[#032b24]/95 via-[#064c3d]/75 to-[#0f6e56]/65" />
+        <Link
+          href="/"
+          className="relative z-10 inline-flex w-fit rounded-lg bg-white/10 p-2 backdrop-blur-sm"
+          aria-label="Beranda Kosly"
         >
-          {theme === "light" ? (
-            <>
-              <MoonIcon className="w-4 h-4" />
-              <span>Gelap</span>
-            </>
-          ) : (
-            <>
-              <SunIcon className="w-4 h-4" />
-              <span>Terang</span>
-            </>
-          )}
-        </button>
-      </div>
+          <Image
+            src="/brand/kosly-logo-untuk-latar-gelap.svg"
+            alt="Kosly"
+            width={184}
+            height={56}
+            className="h-11 w-auto"
+          />
+        </Link>
 
-      <main className="max-w-md w-full mx-auto my-8">
+        <div className="relative z-10 max-w-2xl">
+          <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold tracking-wide text-emerald-50 backdrop-blur-sm">
+            <span className="h-2 w-2 rounded-full bg-[#70e0b0]" />
+            RINGKASAN KOS DALAM SATU LAYAR
+          </span>
+          <h1 className="mt-6 max-w-xl text-4xl font-extrabold leading-tight tracking-tight xl:text-5xl">
+            Pantau kondisi kos, tanpa kehilangan detail.
+          </h1>
+          <p className="mt-4 max-w-lg text-base leading-relaxed text-emerald-50/85">
+            Lihat pemasukan, status tagihan, dan keterisian kamar dengan lebih jelas.
+          </p>
+
+          <div className="mt-9 grid max-w-xl grid-cols-2 gap-3">
+            <div className="rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur-md">
+              <p className="text-xs font-medium text-emerald-50/75">Kapasitas satu kos</p>
+              <p className="mt-1 text-2xl font-extrabold tabular-nums">40 kamar</p>
+              <p className="mt-1 text-xs text-emerald-50/75">Dalam satu akun</p>
+            </div>
+            <div className="rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur-md">
+              <p className="text-xs font-medium text-emerald-50/75">Status tagihan</p>
+              <p className="mt-1 text-2xl font-extrabold">Terlacak</p>
+              <p className="mt-1 text-xs text-emerald-50/75">Ringkasan dalam satu layar</p>
+            </div>
+          </div>
+        </div>
+
+        <p className="relative z-10 text-xs text-emerald-50/65">
+          Kos tertata, hati tenang.
+        </p>
+      </section>
+
+      <div className="flex min-h-screen flex-col px-4 py-6 sm:px-6 lg:px-10 xl:px-14">
+        <header className="mx-auto flex w-full max-w-md items-center justify-between lg:max-w-lg">
+          <Link href="/" className="no-underline lg:hidden" aria-label="Beranda Kosly">
+            <KoslyLogo />
+          </Link>
+          <span className="hidden text-sm font-semibold text-[var(--text-muted)] lg:block">
+            Selamat datang kembali
+          </span>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="kosly-btn-outline-sm ml-auto"
+            aria-label="Ganti tampilan warna"
+          >
+            {theme === "light" ? (
+              <>
+                <MoonIcon className="w-4 h-4" />
+                <span>Gelap</span>
+              </>
+            ) : (
+              <>
+                <SunIcon className="w-4 h-4" />
+                <span>Terang</span>
+              </>
+            )}
+          </button>
+        </header>
+
+      <main className="mx-auto my-8 w-full max-w-md lg:my-auto lg:max-w-lg">
         <div className="kosly-surface p-6 sm:p-8 space-y-6">
           <div>
             <h1 className="text-[28px] font-extrabold leading-tight tracking-tight">
@@ -568,8 +628,9 @@ export default function MasukPage() {
       </main>
 
       <footer className="max-w-md w-full mx-auto text-center text-[13px]" style={{ color: "var(--text-muted)" }}>
-        Kos tertata, hati tenang.
+        Aman dan nyaman untuk mengelola kos.
       </footer>
+      </div>
     </div>
   );
 }
