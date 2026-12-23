@@ -346,3 +346,20 @@ html.dark .kosly-icon-badge {
     display: none !important;
   }
 }
+/* Interactive emerald auth canvas */
+.auth-emerald-grid {
+  background-image:
+    linear-gradient(rgba(255,255,255,0.22) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.22) 1px, transparent 1px);
+  background-size: 44px 44px;
+  transform: translate3d(var(--parallax-x, 0px), var(--parallax-y, 0px), 0);
+  transition: transform 80ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-emerald-grid {
+    transform: none;
+    transition: none;
+  }
+}
+

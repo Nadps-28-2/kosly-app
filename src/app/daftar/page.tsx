@@ -2,10 +2,10 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useKosly } from "@/context/KoslyContext";
 import { KoslyLogo } from "@/components/KoslyLogo";
+import { AuthEmeraldCanvas } from "@/components/auth/AuthEmeraldCanvas";
 import { CheckCircleIcon, EyeIcon, EyeOffIcon, MoonIcon, SunIcon } from "@/components/Icons";
 import { authClient, requestOtpEmail } from "@/lib/auth-client";
 
@@ -296,48 +296,7 @@ export default function DaftarPage() {
       className="min-h-screen bg-[var(--bg-subtle)] lg:grid lg:grid-cols-[minmax(0,1.08fr)_minmax(480px,0.92fr)]"
       style={{ backgroundColor: "var(--bg-subtle)" }}
     >
-      <section className="relative hidden min-h-screen overflow-hidden bg-gradient-to-br from-[#06281e] via-[#083525] to-[#0b3d2e] text-white lg:sticky lg:top-0 lg:h-screen lg:flex lg:flex-col lg:px-10 lg:py-9 xl:px-14 xl:py-10">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_28%_62%,rgba(52,211,153,0.16),transparent_42%)]" />
-        <div className="relative z-10 shrink-0">
-          <Image
-            src="/brand/kosly-logo-untuk-latar-gelap.svg"
-            alt="Kosly"
-            width={142}
-            height={44}
-            className="h-9 w-auto"
-            priority
-          />
-          <h1 className="mt-7 max-w-xl text-3xl font-extrabold leading-[1.12] tracking-tight xl:text-[42px]">
-            Kamar dan penghuni, tertata lebih mudah.
-          </h1>
-          <p className="mt-3 max-w-lg text-sm leading-relaxed text-emerald-50/75 xl:text-[15px]">
-            Mulai kelola kamar, penghuni, dan tagihan dalam satu alur yang rapi.
-          </p>
-        </div>
-
-        <div className="relative z-10 mt-7 min-h-0 flex-1">
-          <div className="h-full overflow-hidden rounded-2xl border border-white/20 bg-white/10 p-2.5 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.5)] backdrop-blur-md">
-            <div className="flex h-8 items-center gap-1.5 rounded-t-lg border-b border-white/10 bg-[#f8fafc] px-3">
-              <span className="h-2 w-2 rounded-full bg-[#ff7a76]" />
-              <span className="h-2 w-2 rounded-full bg-[#ffc65b]" />
-              <span className="h-2 w-2 rounded-full bg-[#54c987]" />
-              <span className="ml-3 truncate rounded bg-white px-2 py-0.5 text-[8px] text-slate-500 shadow-sm">
-                app.kosly.web.id
-              </span>
-            </div>
-            <div className="relative h-[calc(100%-2rem)] overflow-hidden rounded-b-lg bg-white">
-              <Image
-                src="/dashboard.png"
-                alt="Dashboard Kosly untuk pengelolaan kamar dan tagihan"
-                fill
-                priority
-                sizes="(min-width: 1024px) 55vw, 0px"
-                className="object-cover object-[50%_55%]"
-              />
-            </div>
-          </div>
-        </div>
-      </section>
+      <AuthEmeraldCanvas variant="register" />
 
       <div className="flex min-h-screen flex-col px-4 py-6 sm:px-6 lg:px-8 xl:px-12">
         <header className="mx-auto flex w-full max-w-lg items-center justify-between">
