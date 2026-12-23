@@ -603,7 +603,7 @@ export default function DaftarPage() {
       </main>
 
       <footer className="max-w-lg w-full mx-auto text-center text-[13px]" style={{ color: "var(--text-muted)" }}>
-        Aman dan nyaman untuk mengelola kos.
+        Kos Tertata, Hati Tenang.
       </footer>
       </div>
     </div>
