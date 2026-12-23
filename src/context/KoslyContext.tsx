@@ -813,8 +813,33 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   const userId = session?.user?.id || session?.user?.email || null;
   const [isDataLoading, setIsDataLoading] = useState(true);
   const [dataLoadError, setDataLoadError] = useState<string | null>(null);
+  const [isAdminSession, setIsAdminSession] = useState<boolean | null>(null);
   const sessionStartedAt = useRef<number | null>(null);
   const roomIdAliases = useRef(new Map<string, string>());
+
+  useEffect(() => {
+    if (sessionLoading) return;
+    if (!userId) {
+      setIsAdminSession(false);
+      return;
+    }
+
+    let cancelled = false;
+    fetch("/api/auth/session-role")
+      .then((res) => res.json())
+      .then((json) => {
+        if (!cancelled) {
+          setIsAdminSession(Boolean(json.success && json.user?.isAdmin));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setIsAdminSession(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionLoading, userId]);
 
   useEffect(() => {
     if (sessionLoading) {
@@ -858,6 +883,12 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (sessionLoading) return;
+    if (isAdminSession === null) return;
+    if (isAdminSession) {
+      setDataLoadError(null);
+      setIsDataLoading(false);
+      return;
+    }
     if (!userId) {
       setDataLoadError(null);
       setIsDataLoading(false);
@@ -949,7 +980,7 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [userId, sessionLoading]);
+  }, [isAdminSession, userId, sessionLoading]);
 
   const snapshot = useSyncExternalStore(
     subscribeStore,

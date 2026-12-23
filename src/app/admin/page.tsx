@@ -7,7 +7,6 @@ import {
   WalletIcon,
   ShieldIcon,
   SearchIcon,
-  LogOutIcon,
   MoonIcon,
   SunIcon,
   CheckCircleIcon,
@@ -208,14 +207,6 @@ export default function AdminDashboardPage() {
               <RefreshIcon className={`w-4 h-4 sm:w-5 sm:h-5 ${refreshing ? "animate-spin" : ""}`} />
             </button>
 
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="hidden sm:flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-red-50 hover:bg-red-100 dark:bg-red-950/40 dark:hover:bg-red-900/50 text-red-700 dark:text-red-300 text-xs font-bold border border-red-200 dark:border-red-900 cursor-pointer transition-colors"
-            >
-              <LogOutIcon className="w-4 h-4" />
-              <span>Keluar</span>
-            </button>
           </div>
         </header>
 

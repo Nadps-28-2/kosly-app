@@ -157,6 +157,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { data: session, isPending: sessionLoading } = useSession();
   const sessionUserId =
     typeof session?.user?.id === "string" ? session.user.id : null;
+  const [isAdminSession, setIsAdminSession] = useState<boolean | null>(null);
   const [tourSession, setTourSession] = useState<TourSessionState | null>(null);
   const [tourStep, setTourStep] = useState<TourStepKey>("navigate-settings");
   const initializedTourUser = useRef<string | null>(null);
@@ -173,7 +174,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const activeTenantCount = tenants.filter((tenant) => !tenant.tglKeluar).length;
 
   useEffect(() => {
-    if (sessionLoading || isDataLoading) return;
+    if (sessionLoading || isAuthPage || isAdminPage) return;
+    if (!sessionUserId) {
+      setIsAdminSession(false);
+      return;
+    }
+
+    let cancelled = false;
+    fetch("/api/auth/session-role")
+      .then((res) => res.json())
+      .then((json) => {
+        if (cancelled) return;
+        const isAdmin = Boolean(json.success && json.user?.isAdmin);
+        setIsAdminSession(isAdmin);
+        if (isAdmin) router.replace("/admin");
+      })
+      .catch(() => {
+        if (!cancelled) setIsAdminSession(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdminPage, isAuthPage, router, sessionLoading, sessionUserId]);
+
+  useEffect(() => {
+    if (sessionLoading || isDataLoading || isAdminSession !== false) return;
     if (!sessionUserId) {
       initializedTourUser.current = null;
       return;
@@ -243,6 +269,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     activeTenantCount,
     isAdminPage,
     isAuthPage,
+    isAdminSession,
     isDataLoading,
     onboarding.dismissed,
     pathname,
@@ -447,6 +474,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       badge: null,
     },
   ];
+
+  if (!isAuthPage && !isAdminPage && (isAdminSession === true || (sessionUserId && isAdminSession === null))) {
+    return null;
+  }
 
   // Auth & Admin pages render cleanly without tenant sidebar shell
   if (isAuthPage || isAdminPage) {
