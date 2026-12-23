@@ -7,6 +7,9 @@ import { formatFullDateID } from "@/lib/format";
 import { PlanStatus } from "@/types/kosly";
 import { ArrowRightIcon, CheckCircleIcon, XIcon } from "@/components/Icons";
 
+const MANUAL_BILLING_ONLY =
+  process.env.NEXT_PUBLIC_MANUAL_BILLING_ONLY === "true";
+
 export function SubscriptionPreviewModal() {
   const {
     account,
@@ -77,7 +80,11 @@ export function SubscriptionPreviewModal() {
               </li>
               <li className="flex items-center gap-2">
                 <CheckCircleIcon className="w-4 h-4 shrink-0" />
-                <span>Pembayaran manual via QRIS, Virtual Account, atau e-wallet (Midtrans)</span>
+                {MANUAL_BILLING_ONLY ? (
+                  <span>Pembayaran manual melalui WhatsApp untuk aktivasi atau perpanjangan</span>
+                ) : (
+                  <span>Pembayaran Midtrans Snap via QRIS, Virtual Account, atau e-wallet</span>
+                )}
               </li>
               <li className="flex items-center gap-2">
                 <CheckCircleIcon className="w-4 h-4 shrink-0" />

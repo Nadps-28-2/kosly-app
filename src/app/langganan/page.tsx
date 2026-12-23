@@ -388,7 +388,7 @@ export default function LanggananPage() {
   ].join("\n");
   const billingWhatsAppUrl = buildWhatsAppUrl(BILLING_WHATSAPP, billingMessage);
 
-  const manualBillingCta = (
+  const manualBillingCta = MANUAL_BILLING_ONLY ? (
     <a
       href={billingWhatsAppUrl}
       target="_blank"
@@ -398,7 +398,7 @@ export default function LanggananPage() {
       <WhatsAppIcon className="w-4 h-4" />
       <span>Perpanjang / Aktifkan via WhatsApp</span>
     </a>
-  );
+  ) : null;
 
   return (
     <div className="space-y-6">
