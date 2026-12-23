@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useKosly } from "@/context/KoslyContext";
 import { KoslyLogo } from "@/components/KoslyLogo";
@@ -295,38 +296,44 @@ export default function DaftarPage() {
       className="min-h-screen bg-[var(--bg-subtle)] lg:grid lg:grid-cols-[minmax(0,1.08fr)_minmax(480px,0.92fr)]"
       style={{ backgroundColor: "var(--bg-subtle)" }}
     >
-      <section className="relative hidden min-h-screen overflow-hidden bg-[#edf6f2] text-[#123b31] lg:sticky lg:top-0 lg:h-screen lg:flex lg:flex-col lg:justify-center lg:p-12 xl:p-16">
-        <div className="mx-auto w-full max-w-xl">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#bcdcca] bg-white/70 px-3 py-1.5 text-xs font-bold tracking-[0.14em] text-[#28745d]">
-            <span className="h-2 w-2 rounded-full bg-[#35a779]" />
-            KOSLY · MULAI DARI SINI
-          </div>
-          <h1 className="mt-5 max-w-lg text-4xl font-extrabold leading-tight tracking-tight xl:text-5xl">
+      <section className="relative hidden min-h-screen overflow-hidden bg-gradient-to-br from-[#06281e] via-[#083525] to-[#0b3d2e] text-white lg:sticky lg:top-0 lg:h-screen lg:flex lg:flex-col lg:px-10 lg:py-9 xl:px-14 xl:py-10">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_28%_62%,rgba(52,211,153,0.16),transparent_42%)]" />
+        <div className="relative z-10 shrink-0">
+          <Image
+            src="/brand/kosly-logo-untuk-latar-gelap.svg"
+            alt="Kosly"
+            width={142}
+            height={44}
+            className="h-9 w-auto"
+            priority
+          />
+          <h1 className="mt-7 max-w-xl text-3xl font-extrabold leading-[1.12] tracking-tight xl:text-[42px]">
             Kamar dan penghuni, tertata lebih mudah.
           </h1>
+          <p className="mt-3 max-w-lg text-sm leading-relaxed text-emerald-50/75 xl:text-[15px]">
+            Mulai kelola kamar, penghuni, dan tagihan dalam satu alur yang rapi.
+          </p>
+        </div>
 
-          <div className="mt-8 rounded-[24px] border border-white/80 bg-white p-5 shadow-[0_24px_70px_rgba(20,83,66,0.16)]">
-            <div className="flex items-center justify-between border-b border-[#e7eeeb] pb-4">
-              <div>
-                <p className="text-xs font-semibold text-[#70827c]">Alur cepat</p>
-                <p className="mt-1 text-lg font-extrabold text-[#173e34]">Kos Melati</p>
-              </div>
-              <span className="rounded-full bg-[#dff4e8] px-3 py-1 text-xs font-bold text-[#28745d]">Siap</span>
+        <div className="relative z-10 mt-7 min-h-0 flex-1">
+          <div className="h-full overflow-hidden rounded-2xl border border-white/20 bg-white/10 p-2.5 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.5)] backdrop-blur-md">
+            <div className="flex h-8 items-center gap-1.5 rounded-t-lg border-b border-white/10 bg-[#f8fafc] px-3">
+              <span className="h-2 w-2 rounded-full bg-[#ff7a76]" />
+              <span className="h-2 w-2 rounded-full bg-[#ffc65b]" />
+              <span className="h-2 w-2 rounded-full bg-[#54c987]" />
+              <span className="ml-3 truncate rounded bg-white px-2 py-0.5 text-[8px] text-slate-500 shadow-sm">
+                app.kosly.web.id
+              </span>
             </div>
-            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 pt-5">
-              <div className="rounded-2xl bg-[#f3f8f6] p-4">
-                <p className="text-xs text-[#70827c]">1. Tambah kamar</p>
-                <p className="mt-2 text-lg font-extrabold text-[#173e34]">A-101</p>
-              </div>
-              <span className="text-xl font-bold text-[#70b69d]">→</span>
-              <div className="rounded-2xl bg-[#f3f8f6] p-4">
-                <p className="text-xs text-[#70827c]">2. Isi penghuni</p>
-                <p className="mt-2 text-lg font-extrabold text-[#173e34]">Nadia A.</p>
-              </div>
-            </div>
-            <div className="mt-4 flex items-center justify-between rounded-xl border border-[#dceae5] px-4 py-3">
-              <span className="text-sm font-semibold text-[#173e34]">Kwitansi otomatis</span>
-              <CheckCircleIcon className="h-5 w-5 text-[#35a779]" />
+            <div className="relative h-[calc(100%-2rem)] overflow-hidden rounded-b-lg bg-white">
+              <Image
+                src="/dashboard.png"
+                alt="Dashboard Kosly untuk pengelolaan kamar dan tagihan"
+                fill
+                priority
+                sizes="(min-width: 1024px) 55vw, 0px"
+                className="object-cover object-[50%_55%]"
+              />
             </div>
           </div>
         </div>
