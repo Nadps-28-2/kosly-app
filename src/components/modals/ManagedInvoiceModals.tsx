@@ -406,6 +406,8 @@ export function EditManagedInvoiceModal({
         return;
       }
       onClose();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Tagihan gagal diperbarui.");
     } finally {
       setSaving(false);
     }

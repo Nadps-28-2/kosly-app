@@ -824,14 +824,23 @@ export default function TagihanPage() {
           if (!deletingInvoice) setDeletingManagedInvoice(null);
         }}
         onConfirm={async () => {
-          if (!deletingManagedInvoice) return;
+          if (!deletingManagedInvoice || deletingInvoice) return;
           setDeletingInvoice(true);
-          const result = await deleteManagedInvoice(deletingManagedInvoice.id);
-          setDeletingInvoice(false);
-          if (result.ok) {
-            setDeletingManagedInvoice(null);
-          } else {
-            showToast({ title: "Gagal menghapus tagihan", detail: result.error, tone: "warning" });
+          try {
+            const result = await deleteManagedInvoice(deletingManagedInvoice.id);
+            if (result.ok) {
+              setDeletingManagedInvoice(null);
+            } else {
+              showToast({ title: "Gagal menghapus tagihan", detail: result.error, tone: "warning" });
+            }
+          } catch (error) {
+            showToast({
+              title: "Gagal menghapus tagihan",
+              detail: error instanceof Error ? error.message : "Terjadi kesalahan saat menghapus tagihan.",
+              tone: "warning",
+            });
+          } finally {
+            setDeletingInvoice(false);
           }
         }}
       />
