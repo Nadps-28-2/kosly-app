@@ -103,6 +103,14 @@ export function getAuth(database = getDb()) {
     plugins: [
       emailOTP({
         expiresIn: 900, // 15 minutes expiration to prevent instant expiration issues
+        changeEmail: {
+          enabled: true,
+          verifyCurrentEmail: false,
+        },
+        rateLimit: {
+          window: 60,
+          max: 3,
+        },
         async sendVerificationOTP({ email, otp, type }) {
           await sendOtpEmail({ email: email.trim().toLowerCase(), otp, type });
         },
@@ -127,6 +135,45 @@ export function getAuth(database = getDb()) {
     },
     emailAndPassword: {
       enabled: true,
+    },
+    emailVerification: {
+      async afterEmailVerification(user, _request) {
+        try {
+          const database = getDb();
+          const [billingAccount] = await database
+            .select()
+            .from(schema.accounts)
+            .where(eq(schema.accounts.ownerUserId, user.id))
+            .limit(1);
+          if (!billingAccount) return;
+
+          const oldEmail = (billingAccount.email || "").trim().toLowerCase();
+          const newEmail = user.email.trim().toLowerCase();
+          if (!oldEmail || oldEmail === newEmail) return;
+
+          await database.transaction(async (tx) => {
+            await tx
+              .update(schema.accounts)
+              .set({ email: newEmail })
+              .where(eq(schema.accounts.id, billingAccount.id));
+            await tx.insert(schema.accountSecurityAuditLogs).values({
+              userId: user.id,
+              action: "email_change",
+              oldEmail,
+              newEmail,
+              metadata: {},
+            });
+          });
+
+          await sendOtpEmail({
+            email: oldEmail,
+            otp: "",
+            type: "email-change-notification",
+          });
+        } catch (error) {
+          console.error("[Auth] Email change post-processing failed:", unwrapError(error));
+        }
+      },
     },
     ...(googleClientId && googleClientSecret
       ? {

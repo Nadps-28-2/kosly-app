@@ -77,9 +77,26 @@ export async function sendOtpEmail({
     subject = "Verifikasi Email Kosly";
   } else if (type === "forget-password") {
     subject = "Reset Password Kosly";
+  } else if (type === "change-email") {
+    subject = "Verifikasi Email Baru Kosly";
+  } else if (type === "email-change-notification") {
+    subject = "Email Akun Kosly Berhasil Diubah";
   }
 
-  const html = `
+  const html = type === "email-change-notification"
+    ? `
+    <div style="font-family: Arial, sans-serif; padding: 20px; color: #333; max-width: 600px; margin: 0 auto; background: #ffffff;">
+      <div style="text-align: left; margin-bottom: 20px;">
+        <img src="https://app.kosly.web.id/brand/kosly-logo.png" alt="Kosly" width="140" style="height: auto; display: block;" />
+      </div>
+      <h2 style="color: #0F6E56; margin-top: 0;">Email akun Kosly diubah</h2>
+      <p>Halo,</p>
+      <p>Email akun Kosly Anda baru saja diubah. Jika ini bukan Anda, segera hubungi dukungan Kosly.</p>
+      <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 20px 0;" />
+      <p style="font-size: 12px; color: #6b7280;">Kosly Management App &bull; <a href="https://app.kosly.web.id" style="color: #0F6E56; text-decoration: none;">Kosly</a></p>
+    </div>
+  `
+    : `
     <div style="font-family: Arial, sans-serif; padding: 20px; color: #333; max-width: 600px; margin: 0 auto; background: #ffffff;">
       <div style="text-align: left; margin-bottom: 20px;">
         <img src="https://app.kosly.web.id/brand/kosly-logo.png" alt="Kosly" width="140" style="height: auto; display: block;" />

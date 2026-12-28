@@ -13,8 +13,11 @@ import {
   WalletIcon,
   WhatsAppIcon,
   TrashIcon,
+  EyeIcon,
+  EyeOffIcon,
 } from "@/components/Icons";
 import { ConfirmModal } from "@/components/modals/ConfirmModal";
+import { authClient } from "@/lib/auth-client";
 
 type SettingsTab = "kos" | "profil" | "saran";
 
@@ -176,6 +179,19 @@ export default function PengaturanPage() {
   const [namaPemilik, setNamaPemilik] = useState(account.namaPemilik);
   const [noWaPemilik, setNoWaPemilik] = useState(account.noWa);
   const [profileErrors, setProfileErrors] = useState<{ nama?: string; wa?: string }>({});
+  const [newEmail, setNewEmail] = useState("");
+  const [emailOtp, setEmailOtp] = useState("");
+  const [emailOtpRequested, setEmailOtpRequested] = useState(false);
+  const [emailLoading, setEmailLoading] = useState(false);
+  const [emailMessage, setEmailMessage] = useState<{ tone: "error" | "success"; text: string } | null>(null);
+  const [emailResendSeconds, setEmailResendSeconds] = useState(0);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [revokeOtherSessions, setRevokeOtherSessions] = useState(false);
+  const [passwordLoading, setPasswordLoading] = useState(false);
+  const [passwordMessage, setPasswordMessage] = useState<{ tone: "error" | "success"; text: string } | null>(null);
+  const [showPasswords, setShowPasswords] = useState({ current: false, next: false, confirm: false });
 
   const sampleInvoice = invoiceViews[0] ?? null;
 
@@ -198,6 +214,98 @@ export default function PengaturanPage() {
     setNamaPemilik(account.namaPemilik);
     setNoWaPemilik(account.noWa);
   }, [account.namaPemilik, account.noWa]);
+
+  React.useEffect(() => {
+    if (emailResendSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setEmailResendSeconds((current) => Math.max(0, current - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [emailResendSeconds]);
+
+  const requestEmailOtp = async () => {
+    setEmailMessage(null);
+    const email = newEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setEmailMessage({ tone: "error", text: "Masukkan format email baru yang valid." });
+      return;
+    }
+    setEmailLoading(true);
+    try {
+      const response = await (authClient as any).emailOtp.requestEmailChange({ newEmail: email });
+      if (response.error) {
+        setEmailMessage({ tone: "error", text: response.error.message || "OTP ganti email gagal dikirim." });
+        return;
+      }
+      setEmailOtpRequested(true);
+      setEmailResendSeconds(60);
+      setEmailMessage({ tone: "success", text: `Kode OTP dikirim ke ${email}.` });
+    } catch {
+      setEmailMessage({ tone: "error", text: "Tidak dapat menghubungi layanan OTP." });
+    } finally {
+      setEmailLoading(false);
+    }
+  };
+
+  const confirmEmailChange = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setEmailMessage(null);
+    if (!/^\d{6}$/.test(emailOtp.trim())) {
+      setEmailMessage({ tone: "error", text: "Kode OTP harus 6 digit." });
+      return;
+    }
+    setEmailLoading(true);
+    try {
+      const response = await (authClient as any).emailOtp.changeEmail({
+        newEmail: newEmail.trim().toLowerCase(),
+        otp: emailOtp.trim(),
+      });
+      if (response.error) {
+        setEmailMessage({ tone: "error", text: response.error.message || "Verifikasi OTP ganti email gagal." });
+        return;
+      }
+      setEmailOtp("");
+      setEmailOtpRequested(false);
+      setNewEmail("");
+      setEmailMessage({ tone: "success", text: "Email berhasil diubah dan diverifikasi." });
+      showToast({ title: "Email berhasil diubah", detail: "Silakan gunakan email baru untuk login berikutnya.", tone: "success" });
+    } catch {
+      setEmailMessage({ tone: "error", text: "Tidak dapat memproses ganti email." });
+    } finally {
+      setEmailLoading(false);
+    }
+  };
+
+  const handleChangePassword = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setPasswordMessage(null);
+    if (newPassword !== confirmPassword) {
+      setPasswordMessage({ tone: "error", text: "Konfirmasi password baru tidak sama." });
+      return;
+    }
+    setPasswordLoading(true);
+    try {
+      const response = await fetch("/api/account/security/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword, newPassword, revokeOtherSessions }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        setPasswordMessage({ tone: "error", text: result.error || "Password gagal diubah." });
+        return;
+      }
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setPasswordMessage({ tone: "success", text: "Password berhasil diubah." });
+      showToast({ title: "Password berhasil diubah", tone: "success" });
+    } catch {
+      setPasswordMessage({ tone: "error", text: "Tidak dapat menghubungi server." });
+    } finally {
+      setPasswordLoading(false);
+    }
+  };
 
   const handleSaveKosAndRules = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -706,6 +814,130 @@ export default function PengaturanPage() {
             </button>
           </section>
           </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+            <section className="kosly-surface p-5 sm:p-6 space-y-4">
+              <div>
+                <h2 className="text-[20px] font-bold">Ganti Email dengan OTP</h2>
+                <p className="text-[13px] mt-1" style={{ color: "var(--text-muted)" }}>
+                  Email saat ini: {account.email}
+                </p>
+              </div>
+              <form onSubmit={confirmEmailChange} className="space-y-4">
+                <div>
+                  <label htmlFor="security-new-email" className="block text-[14px] font-semibold mb-1.5">Email baru</label>
+                  <input
+                    id="security-new-email"
+                    type="email"
+                    value={newEmail}
+                    onChange={(event) => setNewEmail(event.target.value)}
+                    disabled={emailLoading || emailOtpRequested}
+                    className="kosly-input"
+                    required
+                  />
+                </div>
+                {!emailOtpRequested ? (
+                  <button type="button" onClick={requestEmailOtp} disabled={emailLoading} className="kosly-btn-primary">
+                    {emailLoading ? "Mengirim..." : "Kirim OTP"}
+                  </button>
+                ) : (
+                  <>
+                    <div>
+                      <label htmlFor="security-email-otp" className="block text-[14px] font-semibold mb-1.5">Kode OTP 6 digit</label>
+                      <input
+                        id="security-email-otp"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={emailOtp}
+                        onChange={(event) => setEmailOtp(event.target.value.replace(/\D/g, ""))}
+                        className="kosly-input tabular-nums"
+                        required
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button type="submit" disabled={emailLoading} className="kosly-btn-primary">
+                        {emailLoading ? "Memverifikasi..." : "Konfirmasi Ganti Email"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={emailLoading || emailResendSeconds > 0}
+                        onClick={requestEmailOtp}
+                        className="kosly-btn-outline"
+                      >
+                        {emailResendSeconds > 0 ? `Kirim ulang (${emailResendSeconds}s)` : "Kirim ulang OTP"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </form>
+              {emailMessage && (
+                <p className={`text-[13px] font-medium ${emailMessage.tone === "error" ? "text-red-600 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}`}>
+                  {emailMessage.text}
+                </p>
+              )}
+            </section>
+
+            <form onSubmit={handleChangePassword} className="kosly-surface p-5 sm:p-6 space-y-4">
+              <div>
+                <h2 className="text-[20px] font-bold">Ganti Password</h2>
+                <p className="text-[13px] mt-1" style={{ color: "var(--text-muted)" }}>
+                  Minimal 8 karakter, mengandung huruf besar, huruf kecil, dan angka.
+                </p>
+              </div>
+              {([
+                ["current", "Password lama", currentPassword, setCurrentPassword],
+                ["next", "Password baru", newPassword, setNewPassword],
+                ["confirm", "Konfirmasi password baru", confirmPassword, setConfirmPassword],
+              ] as const).map(([key, label, value, setter]) => (
+                <div key={key}>
+                  <label className="block text-[14px] font-semibold mb-1.5" htmlFor={`security-password-${key}`}>{label}</label>
+                  <div className="relative">
+                    <input
+                      id={`security-password-${key}`}
+                      type={showPasswords[key] ? "text" : "password"}
+                      value={value}
+                      onChange={(event) => setter(event.target.value)}
+                      disabled={passwordLoading}
+                      className="kosly-input pr-11"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPasswords((prev) => ({ ...prev, [key]: !prev[key] }))}
+                      className="absolute right-3 top-1/2 -translate-y-1/2"
+                      aria-label={showPasswords[key] ? "Sembunyikan password" : "Tampilkan password"}
+                    >
+                      {showPasswords[key] ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <label className="flex items-start gap-2 text-[13px]">
+                <input
+                  type="checkbox"
+                  checked={revokeOtherSessions}
+                  onChange={(event) => setRevokeOtherSessions(event.target.checked)}
+                  disabled={passwordLoading}
+                  className="mt-0.5"
+                />
+                <span>Keluar dari sesi lain setelah password diubah. Sesi aktif ini tetap dipertahankan.</span>
+              </label>
+              {passwordMessage && (
+                <p className={`text-[13px] font-medium ${passwordMessage.tone === "error" ? "text-red-600 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}`}>
+                  {passwordMessage.text}
+                </p>
+              )}
+              <div className="flex justify-end">
+                <button type="submit" disabled={passwordLoading} className="kosly-btn-primary">
+                  {passwordLoading ? "Memproses..." : "Ganti Password"}
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <p className="text-[12px] rounded-[10px] border p-3" style={{ color: "var(--text-muted)", borderColor: "var(--border-color)" }}>
+            Catatan handover: urutan siap pakai—ganti email, ganti password, lalu cek login pemilik kos dengan kredensial baru.
+          </p>
         </div>
       )}
 

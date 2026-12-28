@@ -236,6 +236,20 @@ export const manualSubscriptionAuditLogs = pgTable('manual_subscription_audit_lo
   createdAtIdx: index('idx_manual_subscription_audit_created_at').on(table.createdAt),
 }));
 
+export const accountSecurityAuditLogs = pgTable('account_security_audit_logs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+  action: text('action').notNull(),
+  oldEmail: text('old_email'),
+  newEmail: text('new_email'),
+  metadata: jsonb('metadata').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  userIdx: index('idx_account_security_audit_user').on(table.userId),
+  actionIdx: index('idx_account_security_audit_action').on(table.action),
+  createdAtIdx: index('idx_account_security_audit_created_at').on(table.createdAt),
+}));
+
 export const adminSettings = pgTable('admin_settings', {
   id: uuid('id').primaryKey().defaultRandom(),
   platformName: text('platform_name').notNull().default('Kosly SaaS'),
