@@ -656,14 +656,14 @@ export default function TagihanPage() {
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap gap-2 pt-1">
+                    <div className="grid grid-cols-2 gap-2 pt-1">
                       {!isPaid ? (
                         <>
                           <button
                             type="button"
                             disabled={isReadOnly}
                             onClick={() => setPayingManagedInvoice(inv)}
-                            className="kosly-btn-outline-sm flex-1"
+                            className="kosly-btn-outline-sm min-h-[44px] w-full px-2"
                           >
                             <CheckCircleIcon className="w-4 h-4" />
                             <span>Catat Pembayaran</span>
@@ -672,7 +672,7 @@ export default function TagihanPage() {
                             type="button"
                             disabled={isReadOnly}
                             onClick={() => setEditingManagedInvoice(inv)}
-                            className="kosly-btn-outline-sm flex-1"
+                            className="kosly-btn-outline-sm min-h-[44px] w-full px-2"
                           >
                             <EditIcon className="w-4 h-4" />
                             <span>Ubah</span>
@@ -681,7 +681,7 @@ export default function TagihanPage() {
                             type="button"
                             disabled={isReadOnly}
                             onClick={() => setDeletingManagedInvoice(inv)}
-                            className="kosly-btn-outline-sm flex-1"
+                            className="kosly-btn-outline-sm min-h-[44px] w-full px-2"
                             style={{ color: "var(--status-terlambat-text)" }}
                           >
                             <TrashIcon className="w-4 h-4" />
@@ -691,7 +691,7 @@ export default function TagihanPage() {
                             href={waUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="kosly-btn-outline-sm flex-1 no-underline"
+                            className="kosly-btn-outline-sm min-h-[44px] w-full px-2 no-underline"
                           >
                             <WhatsAppIcon className="w-4 h-4" />
                             <span>WA</span>
@@ -702,7 +702,7 @@ export default function TagihanPage() {
                           <button
                             type="button"
                             onClick={() => setReceiptManagedInvoice(inv)}
-                            className="kosly-btn-outline-sm flex-1"
+                            className="kosly-btn-outline-sm min-h-[44px] w-full px-2"
                           >
                             <PrinterIcon className="w-4 h-4" />
                             <span>Kwitansi</span>
@@ -711,7 +711,7 @@ export default function TagihanPage() {
                             href={waUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="kosly-btn-outline-sm flex-1 no-underline"
+                            className="kosly-btn-outline-sm min-h-[44px] w-full px-2 no-underline"
                           >
                             <WhatsAppIcon className="w-4 h-4" />
                             <span>WA</span>

@@ -390,8 +390,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     } else if (effectiveTourStep === "due-mode-options") {
       persistTourStep("due-mode-save");
     } else if (effectiveTourStep === "due-mode-save") {
-      persistTourStep("add-room");
-      router.push("/kamar");
+      const saveButton = document.querySelector<HTMLButtonElement>(
+        'button[data-tour="due-mode-save"]'
+      );
+      if (saveButton) {
+        saveButton.click();
+      }
     } else if (effectiveTourStep === "navigate-invoices") {
       persistTourStep("check-invoice");
       router.push("/tagihan");
