@@ -84,6 +84,7 @@ export default function DaftarPage() {
   const [otpCode, setOtpCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [trialDays, setTrialDays] = useState(7);
 
   React.useEffect(() => {
     if (typeof window !== "undefined") {
@@ -107,6 +108,20 @@ export default function DaftarPage() {
         } catch {}
       }
     }
+  }, []);
+
+  React.useEffect(() => {
+    fetch("/api/public/settings")
+      .then((response) => response.json())
+      .then((result) => {
+        const days = Number(
+          result.settings?.trialDays ?? result.trialDays ?? 7
+        );
+        if (Number.isInteger(days) && days > 0) {
+          setTrialDays(days);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const handleRegisterForm = async (e: React.FormEvent) => {
@@ -334,7 +349,7 @@ export default function DaftarPage() {
             </h1>
             <p className="text-[14px] mt-1" style={{ color: "var(--text-muted)" }}>
               {step === "form"
-                ? "Coba seluruh fitur 14 hari tanpa kartu atau pembayaran di awal."
+                ? `Coba seluruh fitur ${trialDays} hari tanpa kartu atau pembayaran di awal.`
                 : `Masukkan kode OTP verifikasi yang telah dikirim ke ${email}.`}
             </p>
           </div>
