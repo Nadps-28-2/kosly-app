@@ -30,6 +30,7 @@ import {
 import { SubscriptionPreviewModal } from "@/components/modals/SubscriptionPreviewModal";
 import { ConfirmModal } from "@/components/modals/ConfirmModal";
 import { InteractiveWalkthrough } from "@/components/InteractiveWalkthrough";
+import { PageSkeleton } from "@/components/Skeleton";
 import type { InteractiveWalkthroughStep } from "@/components/InteractiveWalkthrough";
 
 type TourStatus = "in_progress" | "completed" | "skipped";
@@ -514,7 +515,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   ];
 
   if (!isAuthPage && !isAdminPage && (isAdminSession === true || (sessionUserId && isAdminSession === null))) {
-    return null;
+    return (
+      <div className="min-h-screen bg-[var(--bg-subtle)] px-4 py-8">
+        <div className="mx-auto max-w-6xl">
+          <PageSkeleton variant="cards" />
+        </div>
+      </div>
+    );
   }
 
   // Auth & Admin pages render cleanly without tenant sidebar shell
