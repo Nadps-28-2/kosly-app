@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useKosly } from "@/context/KoslyContext";
 import { AVAILABLE_PERIODS } from "@/data/mockKosly";
 import {
@@ -58,6 +58,13 @@ export function CreateManagedInvoiceModal({
   const [dueDateOverride, setDueDateOverride] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (activeTenants.length === 0) return;
+    if (!activeTenants.some((tenant) => tenant.id === tenantId)) {
+      setTenantId(activeTenants[0].id);
+    }
+  }, [activeTenants, tenantId]);
 
   const selectedTenant = activeTenants.find((t) => t.id === tenantId);
   const siklusSewa = cycleOverride ?? billingCycleFromDuration(selectedTenant?.durasiSewaDefault ?? 1);

@@ -47,6 +47,7 @@ export default function TagihanPage() {
   const {
     property,
     managedInvoiceViews,
+    tenants,
     isReadOnly,
     isDataLoading,
     completeOnboardingTagihan,
@@ -158,7 +159,9 @@ export default function TagihanPage() {
     return <StatusBadge variant="jatuh_tempo" label="BELUM LUNAS" />;
   };
 
-  if (isDataLoading) return <PageSkeleton variant="table" />;
+  if (isDataLoading && managedInvoiceViews.length === 0 && tenants.length === 0) {
+    return <PageSkeleton variant="table" />;
+  }
 
   return (
     <div className="space-y-6">

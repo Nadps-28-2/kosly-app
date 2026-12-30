@@ -159,6 +159,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const sessionUserId =
     typeof session?.user?.id === "string" ? session.user.id : null;
   const [isAdminSession, setIsAdminSession] = useState<boolean | null>(null);
+  const [cachedAdminSession, setCachedAdminSession] = useState<boolean | null>(null);
   const [activeRole, setActiveRole] = useState("Pemilik");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [tourSession, setTourSession] = useState<TourSessionState | null>(null);
@@ -179,6 +180,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     try {
       setSidebarCollapsed(localStorage.getItem("kosly_sidebar_collapsed") === "true");
+      const cached = localStorage.getItem("kosly_admin_session");
+      setCachedAdminSession(cached === "true" ? true : cached === "false" ? false : null);
     } catch {}
   }, []);
 
@@ -206,6 +209,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (cancelled) return;
         const isAdmin = Boolean(json.success && json.user?.isAdmin);
         setIsAdminSession(isAdmin);
+        try {
+          localStorage.setItem("kosly_admin_session", String(isAdmin));
+        } catch {}
+        setCachedAdminSession(isAdmin);
         const rawRole = json.user?.role;
         setActiveRole(rawRole === "penjaga" ? "Penjaga" : rawRole === "pengelola_admin" || rawRole === "admin" ? "Admin" : "Pemilik");
         if (isAdmin) router.replace("/admin");
@@ -350,13 +357,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const finishTour = useCallback(
     (status: "completed" | "skipped") => {
       if (!sessionUserId) return;
+      if (
+        status === "skipped" &&
+        (effectiveTourStep === "due-mode-options" || effectiveTourStep === "due-mode-save")
+      ) {
+        const saveButton = document.querySelector<HTMLButtonElement>(
+          'button[data-tour="due-mode-save"]'
+        );
+        if (saveButton) {
+          window.setTimeout(() => saveButton.click(), 0);
+        }
+      }
       setTourSession({ userId: sessionUserId, status });
       try {
         if (tourStatusStorageKey) localStorage.setItem(tourStatusStorageKey, status);
       } catch {}
       void dismissOnboarding();
     },
-    [dismissOnboarding, sessionUserId, tourStatusStorageKey]
+    [dismissOnboarding, effectiveTourStep, sessionUserId, tourStatusStorageKey]
   );
 
   const handleTourTargetAction = useCallback(
@@ -514,7 +532,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     },
   ];
 
-  if (!isAuthPage && !isAdminPage && (isAdminSession === true || (sessionUserId && isAdminSession === null))) {
+  if (
+    !isAuthPage &&
+    !isAdminPage &&
+    (isAdminSession === true ||
+      (sessionUserId && isAdminSession === null && cachedAdminSession !== false))
+  ) {
     return (
       <div className="min-h-screen bg-[var(--bg-subtle)] px-4 py-8">
         <div className="mx-auto max-w-6xl">
