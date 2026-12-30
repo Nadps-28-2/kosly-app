@@ -85,6 +85,7 @@ export default function DaftarPage() {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [trialDays, setTrialDays] = useState(7);
+  const [role, setRole] = useState<"pemilik" | "penjaga" | "admin">("pemilik");
 
   React.useEffect(() => {
     if (typeof window !== "undefined") {
@@ -154,6 +155,17 @@ export default function DaftarPage() {
         });
         return;
       }
+
+      await fetch("/api/account/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          namaPemilik,
+          noWa,
+          namaKos,
+          role,
+        }),
+      }).catch(() => {});
 
       setStep("otp");
       router.replace(`/daftar?step=otp&email=${encodeURIComponent(normalizedEmail)}`);
@@ -231,7 +243,7 @@ export default function DaftarPage() {
         });
       } else {
         if (namaPemilik.trim() && noWa.trim()) {
-          updateOwnerProfile(namaPemilik, noWa);
+          updateOwnerProfile(namaPemilik, noWa, role);
         }
         if (namaKos.trim()) {
           updatePropertyInfo(namaKos, "Alamat belum diisi");
@@ -244,6 +256,7 @@ export default function DaftarPage() {
               namaPemilik: namaPemilik.trim(),
               noWa: noWa.trim(),
               namaKos: namaKos.trim(),
+              role,
             }),
           });
           await authClient.signOut();
@@ -281,6 +294,7 @@ export default function DaftarPage() {
             namaPemilik: namaPemilik.trim() || "Pemilik Kos",
             noWa: noWa.trim(),
             namaKos: namaKos.trim(),
+            role,
           }),
         }).catch(() => {});
       }
@@ -424,6 +438,22 @@ export default function DaftarPage() {
                       required
                       className="kosly-input"
                     />
+                  </div>
+
+                  <div>
+                    <label htmlFor="reg-role" className="block text-[14px] font-semibold mb-1.5">
+                      Role pengelola kos
+                    </label>
+                    <select
+                      id="reg-role"
+                      value={role}
+                      onChange={(event) => setRole(event.target.value as "pemilik" | "penjaga" | "admin")}
+                      className="kosly-input"
+                    >
+                      <option value="pemilik">Pemilik</option>
+                      <option value="penjaga">Penjaga</option>
+                      <option value="admin">Admin</option>
+                    </select>
                   </div>
 
                   <div>

@@ -101,7 +101,7 @@ export function SubscriptionPreviewModal() {
             </ul>
           </div>
 
-          <div>
+          {process.env.NODE_ENV === "development" && <div>
             <span className="block text-[13px] font-semibold mb-2" style={{ color: "var(--text-muted)" }}>
               Uji tampilan status akun
             </span>
@@ -124,7 +124,7 @@ export function SubscriptionPreviewModal() {
                 );
               })}
             </div>
-          </div>
+          </div>}
 
           <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
             <button

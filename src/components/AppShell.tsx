@@ -158,6 +158,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const sessionUserId =
     typeof session?.user?.id === "string" ? session.user.id : null;
   const [isAdminSession, setIsAdminSession] = useState<boolean | null>(null);
+  const [activeRole, setActiveRole] = useState("Pemilik");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [tourSession, setTourSession] = useState<TourSessionState | null>(null);
   const [tourStep, setTourStep] = useState<TourStepKey>("navigate-settings");
   const initializedTourUser = useRef<string | null>(null);
@@ -174,6 +176,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const activeTenantCount = tenants.filter((tenant) => !tenant.tglKeluar).length;
 
   useEffect(() => {
+    try {
+      setSidebarCollapsed(localStorage.getItem("kosly_sidebar_collapsed") === "true");
+    } catch {}
+  }, []);
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((current) => {
+      const next = !current;
+      try {
+        localStorage.setItem("kosly_sidebar_collapsed", String(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  useEffect(() => {
     if (sessionLoading || isAuthPage || isAdminPage) return;
     if (!sessionUserId) {
       setIsAdminSession(false);
@@ -187,6 +205,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (cancelled) return;
         const isAdmin = Boolean(json.success && json.user?.isAdmin);
         setIsAdminSession(isAdmin);
+        const rawRole = json.user?.role;
+        setActiveRole(rawRole === "penjaga" ? "Penjaga" : rawRole === "pengelola_admin" || rawRole === "admin" ? "Admin" : "Pemilik");
         if (isAdmin) router.replace("/admin");
       })
       .catch(() => {
@@ -197,6 +217,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [isAdminPage, isAuthPage, router, sessionLoading, sessionUserId]);
+
+  useEffect(() => {
+    const refreshRole = () => {
+      fetch("/api/auth/session-role")
+        .then((res) => res.json())
+        .then((json) => {
+          const rawRole = json.user?.role;
+          setActiveRole(rawRole === "penjaga" ? "Penjaga" : rawRole === "pengelola_admin" || rawRole === "admin" ? "Admin" : "Pemilik");
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("kosly:role-changed", refreshRole);
+    return () => window.removeEventListener("kosly:role-changed", refreshRole);
+  }, []);
 
   useEffect(() => {
     if (sessionLoading || isDataLoading || isAdminSession !== false) return;
@@ -554,30 +588,53 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Desktop Sidebar */}
       <aside
-        className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:justify-between border-r no-print lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto"
+        className={`hidden lg:flex lg:shrink-0 lg:flex-col lg:justify-between border-r no-print lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto transition-[width] duration-200 ${
+          sidebarCollapsed ? "lg:w-20" : "lg:w-64"
+        }`}
         style={{
           backgroundColor: "var(--bg-page)",
           borderColor: "var(--border-color)",
         }}
       >
         <div>
-          <div className="px-6 pt-6 pb-4">
-            <Link href="/" className="inline-block no-underline" aria-label="Beranda Kosly">
-              <KoslyLogo />
+          <div className={`pt-4 pb-3 ${sidebarCollapsed ? "px-3 flex flex-col items-center gap-2" : "px-6 flex items-center justify-between gap-2"}`}>
+            <Link href="/" className="inline-flex items-center justify-center no-underline" aria-label="Beranda Kosly">
+              {sidebarCollapsed ? (
+                <span className="w-11 h-11 rounded-xl bg-[var(--brand-soft)] text-[var(--brand-secondary)] inline-flex items-center justify-center text-xl font-extrabold">
+                  K
+                </span>
+              ) : (
+                <KoslyLogo />
+              )}
             </Link>
-            <p className="text-[13px] mt-2" style={{ color: "var(--text-muted)" }}>
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              className="min-w-[44px] min-h-[44px] rounded-[10px] border inline-flex items-center justify-center cursor-pointer"
+              style={{ borderColor: "var(--border-color)", color: "var(--text-muted)" }}
+              aria-label={sidebarCollapsed ? "Buka sidebar" : "Ciutkan sidebar"}
+              aria-expanded={!sidebarCollapsed}
+              title={sidebarCollapsed ? "Buka sidebar" : "Ciutkan sidebar"}
+            >
+              <span aria-hidden="true" className="text-xl font-bold">
+                {sidebarCollapsed ? "›" : "‹"}
+              </span>
+            </button>
+          </div>
+          {!sidebarCollapsed && (
+            <p className="px-6 text-[13px] pb-4" style={{ color: "var(--text-muted)" }}>
               Kelola kos tanpa buku catatan.
             </p>
-          </div>
+          )}
 
-          <div className="px-4 pb-4">
+          {!sidebarCollapsed && <div className="px-4 pb-4">
             <div className="kosly-card p-3.5">
               <p className="text-[14px] font-bold truncate">{property.namaKos}</p>
               <p className="text-[13px] mt-0.5 tabular-nums" style={{ color: "var(--text-muted)" }}>
                 {occupiedCount} dari {rooms.length} kamar terisi
               </p>
             </div>
-          </div>
+          </div>}
 
           <nav className="px-3 space-y-1" aria-label="Navigasi utama">
             {navItems.map((item) => {
@@ -597,18 +654,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           ? "nav-settings"
                           : undefined
                   }
-                  className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-[10px] text-[14px] font-semibold no-underline border transition-colors"
+                  className={`flex items-center gap-2 min-h-[44px] py-2.5 rounded-[10px] text-[14px] font-semibold no-underline border transition-colors ${
+                    sidebarCollapsed ? "justify-center px-0" : "justify-between px-3"
+                  }`}
+                  title={sidebarCollapsed ? item.label : undefined}
+                  aria-label={sidebarCollapsed ? item.label : undefined}
                   style={{
                     backgroundColor: active ? "var(--brand-soft)" : "transparent",
                     borderColor: active ? "var(--border-color)" : "transparent",
                     color: active ? "var(--brand-secondary)" : "var(--text-primary)",
                   }}
                 >
-                  <span className="flex items-center gap-3 min-w-0">
+                  <span className={`flex items-center min-w-0 ${sidebarCollapsed ? "justify-center" : "gap-3"}`}>
                     <Icon className="w-5 h-5 shrink-0" />
-                    <span className="truncate">{item.label}</span>
+                    {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                   </span>
-                  {item.badge && (
+                  {!sidebarCollapsed && item.badge && (
                     <span
                       className="px-2 py-0.5 rounded-[8px] text-[11px] font-bold tabular-nums shrink-0"
                       style={{
@@ -641,7 +702,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={toggleTheme}
-            className="kosly-btn-outline w-full justify-between"
+            className={`kosly-btn-outline w-full ${sidebarCollapsed ? "min-h-[44px] px-0 justify-center" : "justify-between"}`}
             aria-label={
               theme === "light"
                 ? "Ubah ke tampilan mode gelap"
@@ -654,25 +715,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               ) : (
                 <SunIcon className="w-4 h-4" />
               )}
-              <span>{theme === "light" ? "Mode Gelap" : "Mode Terang"}</span>
+              {!sidebarCollapsed && <span>{theme === "light" ? "Mode Gelap" : "Mode Terang"}</span>}
             </span>
-            <span className="text-[12px] font-normal" style={{ color: "var(--text-muted)" }}>
+            {!sidebarCollapsed && <span className="text-[12px] font-normal" style={{ color: "var(--text-muted)" }}>
               {theme === "light" ? "Terang" : "Gelap"}
-            </span>
+            </span>}
           </button>
 
-          <div className="flex items-center justify-between gap-2 px-1">
-            <div className="min-w-0">
+          <div className={`flex items-center gap-2 px-1 ${sidebarCollapsed ? "flex-col" : "justify-between"}`}>
+            {!sidebarCollapsed && <div className="min-w-0">
               <p className="text-[14px] font-semibold truncate">{account.namaPemilik}</p>
               <p className="text-[12px] tabular-nums" style={{ color: "var(--text-muted)" }}>
-                Pemilik · {account.noWa}
+                {activeRole} · {account.noWa}
               </p>
-            </div>
+            </div>}
             <button
               type="button"
               onClick={() => setLogoutConfirmOpen(true)}
               title="Keluar dari sesi"
-              className="p-2 rounded-[8px] border cursor-pointer shrink-0 bg-transparent"
+              className="min-w-[44px] min-h-[44px] rounded-[8px] border cursor-pointer shrink-0 bg-transparent inline-flex items-center justify-center"
               style={{
                 borderColor: "var(--border-color)",
                 color: "var(--text-muted)",
@@ -826,7 +887,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div>
                 <p className="text-[16px] font-bold">{property.namaKos}</p>
                 <p className="text-[13px]" style={{ color: "var(--text-muted)" }}>
-                  {account.namaPemilik} · {account.noWa}
+                  {account.namaPemilik} · {activeRole} · {account.noWa}
                 </p>
               </div>
               <button

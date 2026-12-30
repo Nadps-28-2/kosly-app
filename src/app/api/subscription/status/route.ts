@@ -10,6 +10,7 @@ import {
 } from "@/lib/midtrans";
 import { reconcileAccountSubscription } from "../verify/route";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+import { getEffectiveTrialState } from "@/lib/trial";
 
 export async function GET(request: Request) {
   try {
@@ -134,20 +135,20 @@ export async function GET(request: Request) {
     // Fetch trialDays from adminSettings
     const { adminSettings } = await import("@/db/schema");
     const [settings] = await database.select().from(adminSettings).limit(1);
-    const trialDays: number = settings?.trialDays ?? 7;
+    const trialState = getEffectiveTrialState(updatedAcc, settings?.trialDays);
 
     return NextResponse.json({
       success: true,
       account: {
         id: updatedAcc.id,
-        planStatus: updatedAcc.planStatus,
-        planName: updatedAcc.planName,
-        trialEndsAt: updatedAcc.trialEndsAt,
+        planStatus: trialState.planStatus,
+        planName: trialState.planName,
+        trialEndsAt: trialState.trialEndsAt,
         subscriptionEndsAt: updatedAcc.subscriptionEndsAt,
         readOnlySince: updatedAcc.readOnlySince,
         namaPemilik: updatedAcc.namaPemilik,
         noWa: updatedAcc.noWa,
-        trialDays,
+        trialDays: trialState.trialDays,
       },
       property: prop ? {
         namaKos: prop.namaKos,

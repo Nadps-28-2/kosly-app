@@ -16,6 +16,7 @@ import { BillingInvoiceStatus, ManagedInvoiceView } from "@/types/kosly";
 import { AccountStatusBanner } from "@/components/AccountStatusBanner";
 import { StatusBadge } from "@/components/StatusBadge";
 import { SearchInput } from "@/components/SearchInput";
+import { PageSkeleton } from "@/components/Skeleton";
 import {
   AlertTriangleIcon,
   CheckCircleIcon,
@@ -47,6 +48,7 @@ export default function TagihanPage() {
     property,
     managedInvoiceViews,
     isReadOnly,
+    isDataLoading,
     completeOnboardingTagihan,
     deleteManagedInvoice,
     showToast,
@@ -155,6 +157,8 @@ export default function TagihanPage() {
     }
     return <StatusBadge variant="jatuh_tempo" label="BELUM LUNAS" />;
   };
+
+  if (isDataLoading) return <PageSkeleton variant="table" />;
 
   return (
     <div className="space-y-6">

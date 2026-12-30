@@ -176,7 +176,7 @@ export async function PUT(request: Request) {
           monthlyPrice: String(monthlyPrice || "79000"),
           quarterlyPrice: String(quarterlyPrice || "210000"),
           yearlyPrice: String(yearlyPrice || "750000"),
-          trialDays: trialDays || 7,
+          trialDays: trialDays ?? 7,
         })
         .returning();
     }

@@ -30,6 +30,7 @@ export interface KosAccount {
   subscriptionEndsAt: string;
   readOnlySince: string | null;
   trialDays?: number;
+  role?: "pemilik" | "penjaga" | "admin";
 }
 
 export interface KosProperty {

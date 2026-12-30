@@ -5,7 +5,7 @@ import { useKosly } from "@/context/KoslyContext";
 import { diffCalendarDays, formatDateID, getWIBToday, REFERENCE_TODAY_WIB } from "@/lib/format";
 import { AlertTriangleIcon, ClockIcon } from "@/components/Icons";
 
-export function AccountStatusBanner() {
+export function AccountStatusBanner({ onExtend }: { onExtend?: () => void }) {
   const { account, setSubscriptionModalOpen } = useKosly();
 
   const isProfileIncomplete = !account.noWa || !account.noWa.trim() || !account.namaPemilik || account.namaPemilik === "Pemilik Kos";
@@ -73,7 +73,7 @@ export function AccountStatusBanner() {
         </div>
         <button
           type="button"
-          onClick={() => setSubscriptionModalOpen(true)}
+          onClick={onExtend ?? (() => setSubscriptionModalOpen(true))}
           className="kosly-btn-outline-sm shrink-0 self-start sm:self-auto"
         >
           Perpanjang langganan
@@ -101,7 +101,7 @@ export function AccountStatusBanner() {
         </div>
         <button
           type="button"
-          onClick={() => setSubscriptionModalOpen(true)}
+          onClick={onExtend ?? (() => setSubscriptionModalOpen(true))}
           className="kosly-btn-outline-sm shrink-0 self-start sm:self-auto"
         >
           Perpanjang langganan

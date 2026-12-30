@@ -232,7 +232,7 @@ interface KoslyContextValue {
     tanggalJatuhTempoDefault?: number,
     settings?: PropertySettings
   ) => Promise<boolean>;
-  updateOwnerProfile: (namaPemilik: string, noWa: string) => Promise<boolean>;
+  updateOwnerProfile: (namaPemilik: string, noWa: string, role?: "pemilik" | "penjaga" | "admin") => Promise<boolean>;
   updateLateFineRule: (rule: LateFineRule) => void;
   renewSubscription: (metode: string) => void;
   adminExtendAccount: (accountId: string) => void;
@@ -1749,13 +1749,13 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateOwnerProfile = useCallback(
-    async (namaPemilik: string, noWa: string): Promise<boolean> => {
+    async (namaPemilik: string, noWa: string, role?: "pemilik" | "penjaga" | "admin"): Promise<boolean> => {
       if (isReadOnly) return false;
       try {
         const res = await fetch("/api/account/profile", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ namaPemilik, noWa }),
+          body: JSON.stringify({ namaPemilik, noWa, ...(role ? { role } : {}) }),
         });
         const json = await res.json();
         if (json.success && json.account) {
@@ -1767,6 +1767,7 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
                 ...prev.data.account,
                 namaPemilik: json.account.namaPemilik,
                 noWa: json.account.noWa,
+                role: json.account.role,
               },
             },
           }));
@@ -1774,6 +1775,7 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
             title: "Profil pemilik diperbarui & disinkronkan ke DB",
             tone: "success",
           });
+          if (role) window.dispatchEvent(new Event("kosly:role-changed"));
           return true;
         } else {
           showToast({

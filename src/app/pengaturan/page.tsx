@@ -6,6 +6,7 @@ import { useKosly } from "@/context/KoslyContext";
 import { renderWhatsAppMessage, formatDateID } from "@/lib/format";
 import { LateFineType } from "@/types/kosly";
 import { AccountStatusBanner } from "@/components/AccountStatusBanner";
+import { PageSkeleton } from "@/components/Skeleton";
 import {
   ArrowRightIcon,
   MoonIcon,
@@ -17,7 +18,7 @@ import {
   EyeOffIcon,
 } from "@/components/Icons";
 import { ConfirmModal } from "@/components/modals/ConfirmModal";
-import { authClient } from "@/lib/auth-client";
+import { authClient, useSession } from "@/lib/auth-client";
 
 type SettingsTab = "kos" | "profil" | "saran";
 
@@ -31,6 +32,7 @@ const TEMPLATE_VARIABLES = [
 ];
 
 export default function PengaturanPage() {
+  const { data: session } = useSession();
   const {
     theme,
     toggleTheme,
@@ -38,6 +40,7 @@ export default function PengaturanPage() {
     property,
     invoiceViews,
     isReadOnly,
+    isDataLoading,
     showToast,
     updatePropertyInfo,
     updateOwnerProfile,
@@ -178,6 +181,7 @@ export default function PengaturanPage() {
   // Profil form states
   const [namaPemilik, setNamaPemilik] = useState(account.namaPemilik);
   const [noWaPemilik, setNoWaPemilik] = useState(account.noWa);
+  const [role, setRole] = useState<"pemilik" | "penjaga" | "admin">("pemilik");
   const [profileErrors, setProfileErrors] = useState<{ nama?: string; wa?: string }>({});
   const [newEmail, setNewEmail] = useState("");
   const [emailOtp, setEmailOtp] = useState("");
@@ -214,6 +218,11 @@ export default function PengaturanPage() {
     setNamaPemilik(account.namaPemilik);
     setNoWaPemilik(account.noWa);
   }, [account.namaPemilik, account.noWa]);
+
+  React.useEffect(() => {
+    const rawRole = (session?.user as any)?.role;
+    setRole(rawRole === "penjaga" ? "penjaga" : rawRole === "pengelola_admin" || rawRole === "admin" ? "admin" : "pemilik");
+  }, [session?.user]);
 
   React.useEffect(() => {
     if (emailResendSeconds <= 0) return;
@@ -351,7 +360,7 @@ export default function PengaturanPage() {
     setProfileErrors(errors);
     if (Object.keys(errors).length > 0) return;
 
-    await updateOwnerProfile(namaPemilik.trim(), noWaPemilik.trim());
+    await updateOwnerProfile(namaPemilik.trim(), noWaPemilik.trim(), role);
   };
 
   // Expanded tickets for accordion
@@ -359,6 +368,8 @@ export default function PengaturanPage() {
   const toggleTicket = (id: string) => {
     setExpandedTickets(prev => ({ ...prev, [id]: !prev[id] }));
   };
+
+  if (isDataLoading) return <PageSkeleton variant="settings" />;
 
   return (
     <div className="space-y-6">
@@ -776,6 +787,21 @@ export default function PengaturanPage() {
                 disabled
                 className="kosly-input"
               />
+            </div>
+
+            <div>
+              <label htmlFor="prof-role" className="block text-[14px] font-semibold mb-1.5">Role pengelola kos</label>
+              <select
+                id="prof-role"
+                value={role}
+                disabled={isReadOnly}
+                onChange={(event) => setRole(event.target.value as "pemilik" | "penjaga" | "admin")}
+                className="kosly-input"
+              >
+                <option value="pemilik">Pemilik</option>
+                <option value="penjaga">Penjaga</option>
+                <option value="admin">Admin</option>
+              </select>
             </div>
 
             <div className="flex justify-end pt-2">

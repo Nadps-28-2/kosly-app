@@ -11,6 +11,7 @@ import { PlanStatus } from "@/types/kosly";
 import { useKosly } from "@/context/KoslyContext";
 import { AccountStatusBanner } from "@/components/AccountStatusBanner";
 import { StatusBadge } from "@/components/StatusBadge";
+import { PageSkeleton } from "@/components/Skeleton";
 import {
   CheckCircleIcon,
   WhatsAppIcon,
@@ -31,7 +32,7 @@ const PAYMENT_CHANNELS = [
 const SUBSCRIPTION_PLANS = [
   { id: "monthly", name: "Paket Kosly Pro (1 Bulan)", price: 79000, original: 99000, duration: "1 Bulan", savings: "Hemat Rp20.000" },
   { id: "quarterly", name: "Paket Kosly Pro (3 Bulan)", price: 210000, original: 297000, duration: "3 Bulan", savings: "Hemat Rp87.000" },
-  { id: "yearly", name: "Paket Kosly Pro (1 Tahun)", price: 750000, original: 1188000, duration: "1 Tahun", savings: "Hemat Rp438.000" },
+  {id: "yearly", name: "Paket Kosly Pro (1 Tahun)", price: 750000, original: 948000, duration: "1 Tahun", savings: "Hemat Rp198.000" },
 ];
 
 declare global {
@@ -86,7 +87,7 @@ export default function LanggananPage() {
   const SUBSCRIPTION_PLANS = [
     { id: "monthly", name: "Paket Kosly Pro (1 Bulan)", price: pricing.monthlyPrice, original: pricing.monthlyPrice + 20000, duration: "1 Bulan", savings: "Hemat Rp20.000" },
     { id: "quarterly", name: "Paket Kosly Pro (3 Bulan)", price: pricing.quarterlyPrice, original: pricing.monthlyPrice * 3, duration: "3 Bulan", savings: "Hemat terbaik" },
-    { id: "yearly", name: "Paket Kosly Pro (1 Tahun)", price: pricing.yearlyPrice, original: pricing.monthlyPrice * 12, duration: "1 Tahun", savings: "Hemat 12 Bulan" },
+    { id: "yearly", name: "Paket Kosly Pro (1 Tahun)", price: pricing.yearlyPrice, original: 948000, duration: "1 Tahun", savings: "Hemat Rp198.000" },
   ];
 
   const fetchStatus = async () => {
@@ -400,6 +401,8 @@ export default function LanggananPage() {
     </a>
   ) : null;
 
+  if (loading) return <PageSkeleton variant="cards" />;
+
   return (
     <div className="space-y-6">
       {MANUAL_BILLING_ONLY && manualBillingNoticeOpen && (
@@ -461,7 +464,9 @@ export default function LanggananPage() {
         )}
       </div>
 
-      <AccountStatusBanner />
+      <AccountStatusBanner
+        onExtend={MANUAL_BILLING_ONLY ? undefined : () => setSnapModalOpen(true)}
+      />
 
       {MANUAL_BILLING_ONLY && (
         <section className="kosly-card p-5 space-y-3">
@@ -574,7 +579,7 @@ export default function LanggananPage() {
             </span>
             <div className="flex items-center gap-3 mt-2 flex-wrap">
               <h2 className="text-[24px] sm:text-[28px] font-extrabold">
-                {account.planName || ctxAccount.planName || (account.planStatus === "trial" ? `Trial ${account.trialDays ?? ctxAccount.trialDays ?? 14} Hari` : "Paket Kosly Pro")}
+                {account.planName || ctxAccount.planName || (account.planStatus === "trial" ? `Trial ${account.trialDays ?? ctxAccount.trialDays ?? 7} Hari` : "Paket Kosly Pro")}
               </h2>
               {renderPlanBadge(account.planStatus)}
             </div>
@@ -796,6 +801,11 @@ export default function LanggananPage() {
           setSelectedPlan={setSelectedPlan}
           onConfirm={(method) => handleCheckout(method)}
           onClose={() => setSnapModalOpen(false)}
+          effectiveEndDate={
+            account.planStatus === "trial"
+              ? account.trialEndsAt
+              : account.subscriptionEndsAt
+          }
         />
       )}
     </div>
@@ -807,11 +817,13 @@ function MidtransRenewalModal({
   setSelectedPlan,
   onConfirm,
   onClose,
+  effectiveEndDate,
 }: {
   selectedPlan: string;
   setSelectedPlan: (plan: string) => void;
   onConfirm: (method: string) => void;
   onClose: () => void;
+  effectiveEndDate?: string;
 }) {
   const [selectedChannel, setSelectedChannel] = useState(PAYMENT_CHANNELS[0].id);
 
@@ -825,8 +837,8 @@ function MidtransRenewalModal({
       aria-modal="true"
       aria-labelledby="midtrans-title"
     >
-      <div className="kosly-surface w-full sm:max-w-lg rounded-t-[16px] sm:rounded-[12px] max-h-[92vh] overflow-y-auto p-6 space-y-4">
-        <div className="flex items-start justify-between gap-4 pb-4 border-b" style={{ borderColor: "var(--border-color)" }}>
+      <div className="kosly-surface w-full sm:max-w-lg rounded-t-[16px] sm:rounded-[12px] max-h-[92dvh] overflow-hidden flex flex-col">
+        <div className="shrink-0 flex items-start justify-between gap-4 p-6 pb-4 border-b" style={{ borderColor: "var(--border-color)" }}>
           <div>
             <h2 id="midtrans-title" className="text-[20px] font-bold">
               Pembayaran Langganan (Midtrans Snap)
@@ -846,6 +858,7 @@ function MidtransRenewalModal({
           </button>
         </div>
 
+        <div className="flex-1 overflow-y-auto p-6 space-y-4">
         {/* Plan Selection */}
         <div className="space-y-2">
           <label className="text-[14px] font-semibold">Pilih Paket Langganan:</label>
@@ -927,7 +940,9 @@ function MidtransRenewalModal({
           </div>
         </div>
 
-        <div className="pt-3 border-t flex items-center justify-between gap-3" style={{ borderColor: "var(--border-color)" }}>
+        </div>
+
+        <div className="shrink-0 sticky bottom-0 bg-[var(--bg-surface)] p-4 sm:p-5 border-t flex items-center justify-between gap-3" style={{ borderColor: "var(--border-color)" }}>
           <div>
             <span className="text-[12px]" style={{ color: "var(--text-muted)" }}>
               Total Pembayaran ({currentPlan.duration})
@@ -935,6 +950,11 @@ function MidtransRenewalModal({
             <p className="text-[20px] font-extrabold tabular-nums">
               Rp{currentPlan.price.toLocaleString("id-ID")}
             </p>
+            {effectiveEndDate && (
+              <p className="text-[11px] mt-1" style={{ color: "var(--text-muted)" }}>
+                Masa berlaku efektif: {formatFullDateID(effectiveEndDate)}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <button

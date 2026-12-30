@@ -60,7 +60,7 @@ export function AdminSettingsView({ onAdminUpdated }: AdminSettingsViewProps) {
         setMonthlyPrice(String(json.settings.monthlyPrice || "79000"));
         setQuarterlyPrice(String(json.settings.quarterlyPrice || "210000"));
         setYearlyPrice(String(json.settings.yearlyPrice || "750000"));
-        setTrialDays(String(json.settings.trialDays || 14));
+        setTrialDays(String(json.settings.trialDays || 7));
       }
     } catch (err: any) {
       setMessage({ type: "error", text: err.message || "Terjadi kesalahan saat memuat data" });

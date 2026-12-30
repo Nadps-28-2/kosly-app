@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { db } from "@/db";
-import { accounts, properties } from "@/db/schema";
+import { accounts, properties, user } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 import { sanitizeString } from "@/lib/validation";
@@ -33,6 +33,22 @@ export async function PATCH(request: Request) {
     const namaPemilik = sanitizeString(body.namaPemilik, 100);
     const noWa = body.noWa !== undefined ? sanitizeString(body.noWa, 30) : undefined;
     const namaKos = body.namaKos !== undefined ? sanitizeString(body.namaKos, 100) : undefined;
+    const rawRole = body.role;
+    const roleMap: Record<string, string> = {
+      pemilik: "pemilik",
+      penjaga: "penjaga",
+      admin: "pengelola_admin",
+    };
+    const role =
+      typeof rawRole === "string" && roleMap[rawRole]
+        ? roleMap[rawRole]
+        : undefined;
+    if (rawRole !== undefined && !role) {
+      return NextResponse.json(
+        { success: false, error: "Role pengelola tidak valid." },
+        { status: 400 }
+      );
+    }
 
     if (!namaPemilik) {
       return NextResponse.json(
@@ -60,6 +76,9 @@ export async function PATCH(request: Request) {
     }
 
     const updated = await db.transaction(async (tx) => {
+      if (role) {
+        await tx.update(user).set({ role, updatedAt: new Date() }).where(eq(user.id, userId));
+      }
       const [updatedAcc] = await tx
         .update(accounts)
         .set(updateData)
@@ -102,6 +121,7 @@ export async function PATCH(request: Request) {
         planName: updated.planName,
         trialEndsAt: updated.trialEndsAt,
         subscriptionEndsAt: updated.subscriptionEndsAt,
+        role: role || undefined,
       },
     });
   } catch (error: any) {
