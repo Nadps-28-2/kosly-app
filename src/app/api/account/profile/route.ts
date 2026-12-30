@@ -110,6 +110,12 @@ export async function PATCH(request: Request) {
       return updatedAcc;
     });
 
+    const [updatedUser] = await db
+      .select({ role: user.role })
+      .from(user)
+      .where(eq(user.id, userId))
+      .limit(1);
+
     return NextResponse.json({
       success: true,
       account: {
@@ -121,7 +127,7 @@ export async function PATCH(request: Request) {
         planName: updated.planName,
         trialEndsAt: updated.trialEndsAt,
         subscriptionEndsAt: updated.subscriptionEndsAt,
-        role: role || undefined,
+        role: updatedUser?.role || role || undefined,
       },
     });
   } catch (error: any) {

@@ -30,8 +30,14 @@ export async function GET() {
 
     const adminEmail = (process.env.ADMIN_EMAIL || "admin@kosly.id").trim().toLowerCase();
     const userEmail = (currentUser.email || "").trim().toLowerCase();
+    const [dbUser] = await database
+      .select({ role: user.role })
+      .from(user)
+      .where(eq(user.id, currentUser.id))
+      .limit(1);
+    const dbRole = dbUser?.role || currentUser.role;
     const isEmailMatch = userEmail === adminEmail;
-    const isRoleAdmin = currentUser.role === "admin";
+    const isRoleAdmin = dbRole === "admin";
 
     if (isEmailMatch && !isRoleAdmin) {
       // Automatically promote user matching ADMIN_EMAIL to admin role
@@ -42,7 +48,7 @@ export async function GET() {
       currentUser.role = "admin";
     }
 
-    const isAdmin = isEmailMatch || currentUser.role === "admin";
+    const isAdmin = isEmailMatch || dbRole === "admin";
 
     return NextResponse.json({
       success: true,
@@ -50,7 +56,7 @@ export async function GET() {
         id: currentUser.id,
         name: currentUser.name,
         email: currentUser.email,
-        role: isAdmin ? "admin" : currentUser.role,
+        role: isAdmin ? "admin" : dbRole,
         isAdmin,
       },
     });

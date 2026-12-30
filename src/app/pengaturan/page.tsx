@@ -18,7 +18,7 @@ import {
   EyeOffIcon,
 } from "@/components/Icons";
 import { ConfirmModal } from "@/components/modals/ConfirmModal";
-import { authClient, useSession } from "@/lib/auth-client";
+import { authClient } from "@/lib/auth-client";
 
 type SettingsTab = "kos" | "profil" | "saran";
 
@@ -32,7 +32,6 @@ const TEMPLATE_VARIABLES = [
 ];
 
 export default function PengaturanPage() {
-  const { data: session } = useSession();
   const {
     theme,
     toggleTheme,
@@ -220,9 +219,14 @@ export default function PengaturanPage() {
   }, [account.namaPemilik, account.noWa]);
 
   React.useEffect(() => {
-    const rawRole = (session?.user as any)?.role;
-    setRole(rawRole === "penjaga" ? "penjaga" : rawRole === "pengelola_admin" || rawRole === "admin" ? "admin" : "pemilik");
-  }, [session?.user]);
+    fetch("/api/auth/session-role")
+      .then((response) => response.json())
+      .then((result) => {
+        const rawRole = result.user?.role;
+        setRole(rawRole === "penjaga" ? "penjaga" : rawRole === "pengelola_admin" || rawRole === "admin" ? "admin" : "pemilik");
+      })
+      .catch(() => {});
+  }, []);
 
   React.useEffect(() => {
     if (emailResendSeconds <= 0) return;

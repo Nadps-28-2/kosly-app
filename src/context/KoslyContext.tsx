@@ -913,6 +913,9 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
                   namaPemilik: draft.namaPemilik,
                   noWa: draft.noWa,
                   namaKos: draft.namaKos,
+                  ...(draft.role === "pemilik" || draft.role === "penjaga" || draft.role === "admin"
+                    ? { role: draft.role }
+                    : {}),
                 }),
               });
               const json = await response.json();

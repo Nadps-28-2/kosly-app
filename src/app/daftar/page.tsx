@@ -146,7 +146,7 @@ export default function DaftarPage() {
     if (typeof window !== "undefined") {
       localStorage.setItem(
         "kosly_signup_draft",
-        JSON.stringify({ namaPemilik, namaKos, noWa, email: normalizedEmail })
+        JSON.stringify({ namaPemilik, namaKos, noWa, email: normalizedEmail, role })
       );
     }
 
@@ -173,7 +173,6 @@ export default function DaftarPage() {
           namaPemilik,
           noWa,
           namaKos,
-          role,
         }),
       }).catch(() => {});
 
@@ -290,12 +289,24 @@ export default function DaftarPage() {
     setGoogleLoading(true);
     dismissToast();
     if (namaPemilik.trim() && noWa.trim()) {
-      updateOwnerProfile(namaPemilik, noWa);
+      updateOwnerProfile(namaPemilik, noWa, role);
     }
     if (namaKos.trim()) {
       updatePropertyInfo(namaKos, "Alamat belum diisi");
     }
     try {
+      if (typeof window !== "undefined") {
+        localStorage.setItem(
+          "kosly_signup_draft",
+          JSON.stringify({
+            namaPemilik: namaPemilik.trim(),
+            namaKos: namaKos.trim(),
+            noWa: noWa.trim(),
+            email: email.trim().toLowerCase(),
+            role,
+          })
+        );
+      }
       if (namaPemilik.trim() || noWa.trim() || namaKos.trim()) {
         await fetch("/api/account/profile", {
           method: "PATCH",
@@ -434,7 +445,7 @@ export default function DaftarPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label htmlFor="reg-nama" className="block text-[14px] font-semibold mb-1.5">
-                      Nama pemilik
+                      {role === "penjaga" ? "Nama penjaga" : role === "admin" ? "Nama admin" : "Nama pemilik"}
                     </label>
                     <input
                       id="reg-nama"
@@ -466,7 +477,7 @@ export default function DaftarPage() {
                     </select>
                   </div>
 
-                  <div>
+                  <div className="sm:col-span-2">
                     <label htmlFor="reg-wa" className="block text-[14px] font-semibold mb-1.5">
                       Nomor WhatsApp
                     </label>
