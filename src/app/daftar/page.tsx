@@ -11,7 +11,17 @@ import { authClient, requestOtpEmail } from "@/lib/auth-client";
 
 function getIndonesianAuthError(error: any, fallback: string): string {
   const code = error?.code || "";
+  const status = error?.status;
   const msg = (error?.message || "").toLowerCase();
+  const originalMessage =
+    error?.body?.message ||
+    error?.response?.data?.message ||
+    error?.message ||
+    "";
+
+  if (status === 403 || code === "FORBIDDEN" || msg.includes("forbidden")) {
+    return originalMessage || fallback;
+  }
 
   if (
     code === "INVALID_EMAIL_OR_PASSWORD" ||

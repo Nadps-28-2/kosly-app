@@ -17,7 +17,10 @@ export async function GET() {
     }
     const currentUser = sessionData.user as any;
     if (currentUser.emailVerified === false) {
-      return NextResponse.json({ success: false, error: "Email belum diverifikasi. Silakan verifikasi OTP terlebih dahulu." }, { status: 403 });
+      return NextResponse.json(
+        { success: false, error: "Email belum diverifikasi. Silakan verifikasi OTP terlebih dahulu.", code: "EMAIL_NOT_VERIFIED" },
+        { status: 403 }
+      );
     }
     try {
       await ensureAccountForUser(currentUser.id, currentUser.name, currentUser.email, database);

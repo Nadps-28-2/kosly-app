@@ -87,12 +87,31 @@ export function getAuth(database = getDb()) {
   const authInstance = betterAuth({
     baseURL,
     secret: authSecret,
-    trustedOrigins: [
-      getEnv("BETTER_AUTH_URL"),
-      getEnv("NEXT_PUBLIC_APP_URL"),
-      "https://app.kosly.web.id",
-      "http://localhost:3000",
-    ].filter(Boolean) as string[],
+    trustedOrigins: async (request) => {
+      const origins = [
+        getEnv("BETTER_AUTH_URL"),
+        getEnv("NEXT_PUBLIC_APP_URL"),
+        "https://app.kosly.web.id",
+        "http://localhost:3000",
+      ].filter(Boolean) as string[];
+      const origin = request?.headers.get("origin");
+      const referer = request?.headers.get("referer");
+      if (origin && origin.startsWith("https://app.kosly.web.id")) {
+        origins.push("https://app.kosly.web.id");
+      }
+      if (referer) {
+        try {
+          const refererOrigin = new URL(referer).origin;
+          if (refererOrigin === "https://app.kosly.web.id") {
+            origins.push(refererOrigin);
+          }
+        } catch {}
+      }
+      return [...new Set(origins)];
+    },
+    advanced: {
+      trustedProxyHeaders: true,
+    },
     session: {
       expiresIn: 60 * 60 * 2, // 2 hours
       updateAge: 60 * 15, // 15 minutes (only refreshes active valid sessions)
