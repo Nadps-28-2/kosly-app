@@ -9,6 +9,7 @@ import {
   formatDateID,
   formatPeriodLabel,
   formatRupiah,
+  getCurrentWIBPeriod,
   renderManagedBillingWaMessage,
   renderManagedReceiptWaMessage,
 } from "@/lib/format";
@@ -55,7 +56,8 @@ export default function TagihanPage() {
     showToast,
   } = useKosly();
 
-  const [managedPeriod, setManagedPeriod] = useState<string>("2026-12");
+  const currentPeriod = getCurrentWIBPeriod();
+  const [managedPeriod, setManagedPeriod] = useState<string>(currentPeriod);
   const [managedStatusFilter, setManagedStatusFilter] = useState<ManagedStatusFilter>("SEMUA");
   const [managedSearchQuery, setManagedSearchQuery] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
@@ -359,7 +361,7 @@ export default function TagihanPage() {
                 className="kosly-input font-semibold"
               >
                 <option value="SEMUA">Semua Periode</option>
-                {AVAILABLE_PERIODS.map((p) => (
+                {Array.from(new Set([currentPeriod, ...AVAILABLE_PERIODS])).map((p) => (
                   <option key={p} value={p}>
                     {formatPeriodLabel(p)}
                   </option>
