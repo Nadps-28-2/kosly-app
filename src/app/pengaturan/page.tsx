@@ -19,6 +19,7 @@ import {
 } from "@/components/Icons";
 import { ConfirmModal } from "@/components/modals/ConfirmModal";
 import { authClient } from "@/lib/auth-client";
+import { fetchSessionRole } from "@/lib/session-role";
 
 type SettingsTab = "kos" | "profil" | "saran";
 
@@ -219,9 +220,8 @@ export default function PengaturanPage() {
   }, [account.namaPemilik, account.noWa]);
 
   React.useEffect(() => {
-    fetch("/api/auth/session-role")
-      .then((response) => response.json())
-      .then((result) => {
+    fetchSessionRole()
+      .then(({ json: result }) => {
         const rawRole = result.user?.role;
         setRole(rawRole === "penjaga" ? "penjaga" : rawRole === "pengelola_admin" || rawRole === "admin" ? "admin" : "pemilik");
       })

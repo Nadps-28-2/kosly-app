@@ -35,6 +35,7 @@ import {
 import { DigitalReceiptModal } from "@/components/modals/DigitalReceiptModal";
 import { ManagedPayConfirmModal } from "@/components/modals/ManagedInvoiceModals";
 import { deriveRoomStatuses } from "@/lib/room-status";
+import { fetchSessionRole } from "@/lib/session-role";
 
 type DueFilter = "semua" | "terlambat" | "mendekati";
 type QueueSort = "mendesak" | "nominal" | "kamar";
@@ -174,9 +175,8 @@ export default function DashboardPage() {
   useEffect(() => {
     async function checkAdmin() {
       try {
-        const res = await fetch("/api/auth/session-role");
-        const json = await res.json();
-        if (json.success && json.user?.isAdmin) {
+        const { ok, json } = await fetchSessionRole();
+        if (ok && json.success && json.user?.isAdmin) {
           router.replace("/admin");
         }
       } catch (error) {

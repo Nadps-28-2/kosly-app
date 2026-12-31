@@ -31,6 +31,8 @@ import { SubscriptionPreviewModal } from "@/components/modals/SubscriptionPrevie
 import { ConfirmModal } from "@/components/modals/ConfirmModal";
 import { InteractiveWalkthrough } from "@/components/InteractiveWalkthrough";
 import { PageSkeleton } from "@/components/Skeleton";
+import { fetchSessionRole } from "@/lib/session-role";
+import { VERCEL_CHECKPOINT_MESSAGE } from "@/lib/vercel-checkpoint";
 import type { InteractiveWalkthroughStep } from "@/components/InteractiveWalkthrough";
 
 type TourStatus = "in_progress" | "completed" | "skipped";
@@ -127,6 +129,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     rooms: [],
     tenants: [],
     isDataLoading: false,
+    dataLoadError: null,
     onboarding: { dismissed: true },
     dismissOnboarding: async () => {},
     managedInvoiceViews: [],
@@ -144,6 +147,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     rooms,
     tenants,
     isDataLoading,
+    dataLoadError,
     onboarding,
     dismissOnboarding,
     managedInvoiceViews,
@@ -159,6 +163,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const sessionUserId =
     typeof session?.user?.id === "string" ? session.user.id : null;
   const [isAdminSession, setIsAdminSession] = useState<boolean | null>(null);
+  const [sessionRoleCheckpoint, setSessionRoleCheckpoint] = useState(false);
   const [cachedAdminSession, setCachedAdminSession] = useState<boolean | null>(null);
   const [activeRole, setActiveRole] = useState("Pemilik");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -203,10 +208,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
 
     let cancelled = false;
-    fetch("/api/auth/session-role")
-      .then((res) => res.json())
-      .then((json) => {
+    fetchSessionRole()
+      .then(({ checkpoint, json }) => {
         if (cancelled) return;
+        if (checkpoint) {
+          setSessionRoleCheckpoint(true);
+          return;
+        }
         const isAdmin = Boolean(json.success && json.user?.isAdmin);
         setIsAdminSession(isAdmin);
         try {
@@ -228,9 +236,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const refreshRole = () => {
-      fetch("/api/auth/session-role")
-        .then((res) => res.json())
-        .then((json) => {
+      fetchSessionRole(true)
+        .then(({ checkpoint, json }) => {
+          if (checkpoint) {
+            setSessionRoleCheckpoint(true);
+            return;
+          }
           const rawRole = json.user?.role;
           setActiveRole(rawRole === "penjaga" ? "Penjaga" : rawRole === "pengelola_admin" || rawRole === "admin" ? "Admin" : "Pemilik");
         })
@@ -531,6 +542,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       badge: null,
     },
   ];
+
+  const checkpointDataError =
+    typeof dataLoadError === "string" &&
+    dataLoadError.includes(VERCEL_CHECKPOINT_MESSAGE);
+  if (sessionRoleCheckpoint || checkpointDataError) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-subtle)] flex items-center justify-center px-4">
+        <div className="kosly-surface w-full max-w-md p-6 text-center space-y-4">
+          <h1 className="text-xl font-bold">Akses keamanan diblokir</h1>
+          <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+            {VERCEL_CHECKPOINT_MESSAGE}
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="kosly-btn-primary"
+          >
+            Coba lagi
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (
     !isAuthPage &&

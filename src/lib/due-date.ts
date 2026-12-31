@@ -77,8 +77,9 @@ export function dueDateForPeriod(period: string, day: number): string {
   if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
     throw new Error("Periode tagihan tidak valid.");
   }
-  const lastDay = new Date(year, month, 0).getDate();
-  return `${yearText}-${monthText}-${String(Math.min(lastDay, Math.max(1, day))).padStart(2, "0")}`;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const clampedDay = Math.min(lastDay, Math.max(1, day));
+  return `${yearText}-${monthText}-${String(clampedDay).padStart(2, "0")}`;
 }
 
 function periodAfterMonths(period: string, months: number): string {

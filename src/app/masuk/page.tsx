@@ -8,6 +8,7 @@ import { KoslyLogo } from "@/components/KoslyLogo";
 import { AuthEmeraldCanvas } from "@/components/auth/AuthEmeraldCanvas";
 import { CheckCircleIcon, EyeIcon, EyeOffIcon, MoonIcon, SunIcon } from "@/components/Icons";
 import { authClient, requestOtpEmail } from "@/lib/auth-client";
+import { fetchSessionRole } from "@/lib/session-role";
 
 function getIndonesianAuthError(error: any, fallback: string): string {
   const code = error?.code || "";
@@ -90,6 +91,7 @@ export default function MasukPage() {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [checkpointFallback, setCheckpointFallback] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
   React.useEffect(() => {
@@ -172,9 +174,12 @@ export default function MasukPage() {
 
         let targetPath = "/dashboard";
         try {
-          const roleRes = await fetch("/api/auth/session-role");
-          const roleJson = await roleRes.json();
-          if (roleJson.success && roleJson.user?.isAdmin) {
+          const { checkpoint, ok: roleOk, json: roleJson } = await fetchSessionRole();
+          if (checkpoint) {
+            setCheckpointFallback(true);
+            return;
+          }
+          if (roleOk && roleJson.success && roleJson.user?.isAdmin) {
             showToast({
               title: "Berhasil masuk sebagai Super Admin",
               detail: "Mengarahkan ke panel Super Admin...",
@@ -301,6 +306,26 @@ export default function MasukPage() {
       setGoogleLoading(false);
     }
   };
+
+  if (checkpointFallback) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-subtle)] flex items-center justify-center px-4">
+        <div className="kosly-surface w-full max-w-md p-6 text-center space-y-4">
+          <h1 className="text-xl font-bold">Akses keamanan diblokir</h1>
+          <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+            Akses diblokir oleh Vercel Security Checkpoint (403). Muat ulang halaman atau coba lagi dari jaringan lain / mode Incognito.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="kosly-btn-primary"
+          >
+            Coba lagi
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

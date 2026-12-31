@@ -54,6 +54,11 @@ import {
   TenantRecord,
 } from "@/types/kosly";
 import { useSession, signOut as betterAuthSignOut } from "@/lib/auth-client";
+import { fetchSessionRole } from "@/lib/session-role";
+import {
+  isVercelCheckpointResponse,
+  VERCEL_CHECKPOINT_MESSAGE,
+} from "@/lib/vercel-checkpoint";
 import { deriveRoomStatuses } from "@/lib/room-status";
 import {
   addMonthsClampedToDate,
@@ -562,7 +567,16 @@ async function requestServerRecordData(
           ? JSON.stringify(patch)
           : undefined,
     });
-    const result = await response.json().catch(() => null);
+    const bodyText = await response.text().catch(() => "");
+    let result: any = null;
+    try {
+      result = bodyText ? JSON.parse(bodyText) : null;
+    } catch {
+      result = null;
+    }
+    if (isVercelCheckpointResponse(response, bodyText)) {
+      throw new Error(VERCEL_CHECKPOINT_MESSAGE);
+    }
     if (!response.ok || !result?.success) {
       throw new Error(result?.error || `Gagal ${method === "GET" ? "memuat" : "menyimpan"} data (HTTP ${response.status}).`);
     }
@@ -825,9 +839,8 @@ export function KoslyProvider({ children }: { children: React.ReactNode }) {
     }
 
     let cancelled = false;
-    fetch("/api/auth/session-role")
-      .then((res) => res.json())
-      .then((json) => {
+    fetchSessionRole()
+      .then(({ json }) => {
         if (!cancelled) {
           setIsAdminSession(Boolean(json.success && json.user?.isAdmin));
         }

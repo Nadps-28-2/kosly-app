@@ -311,6 +311,9 @@ export function CreateManagedInvoiceModal({
                   ? `tanggal serentak Pengaturan (${dueDay})`
                   : `tanggal masuk penghuni + siklus sewa (tanggal ${dueDay})`}. Tanggal dapat di-override untuk tagihan ini.
               </p>
+              <p className="mt-1 text-[12px]" style={{ color: "var(--text-muted)" }}>
+                Disesuaikan otomatis ke akhir bulan bila tanggal masuk melebihi jumlah hari bulan tujuan.
+              </p>
             </div>
           </div>
 
