@@ -1290,7 +1290,7 @@ function TenantFormModal({
               <label htmlFor="tenant-room" className="block text-[14px] font-semibold mb-1.5">
                 Pilih kamar kosong
               </label>
-              {emptyRooms.length === 0 ? (
+              {saving ? null : emptyRooms.length === 0 ? (
                 <p className="text-[13px]" style={{ color: "var(--status-terlambat-text)" }}>
                   {isDataLoading
                     ? "Daftar kamar sedang disinkronkan. Tunggu sebentar."
