@@ -101,7 +101,7 @@ export default function KamarPenghuniPage() {
   }, [tenants]);
 
   const emptyRooms = useMemo(
-    () => rooms.filter((r) => r.status === "kosong" && !activeTenantByRoom.has(r.id)),
+    () => rooms.filter((r) => r.status !== "perawatan" && !activeTenantByRoom.has(r.id)),
     [rooms, activeTenantByRoom]
   );
 

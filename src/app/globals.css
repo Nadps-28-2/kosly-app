@@ -354,6 +354,33 @@ html.dark .kosly-icon-badge {
   .print-receipt-container {
     font-size: 9px !important;
     line-height: 1.12 !important;
+    zoom: 0.9 !important;
+    width: 111.111% !important;
+    max-width: none !important;
+  }
+
+  .print-rekap-container {
+    position: static !important;
+    zoom: 0.72 !important;
+    width: 138.889% !important;
+    max-width: none !important;
+    font-size: 8px !important;
+    line-height: 1.05 !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  .print-rekap-container .kosly-surface,
+  .print-rekap-container .kosly-card {
+    padding: 2mm !important;
+  }
+
+  .print-rekap-container table,
+  .print-rekap-container th,
+  .print-rekap-container td {
+    padding: 1mm !important;
   }
 
   .print-receipt-container > :not([hidden]) ~ :not([hidden]) {

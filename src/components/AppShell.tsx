@@ -652,7 +652,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Desktop Sidebar */}
       <aside
-        className={`hidden lg:flex lg:shrink-0 lg:flex-col lg:justify-between border-r no-print lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto transition-[width] duration-200 ${
+        className={`hidden lg:flex lg:shrink-0 lg:flex-col lg:justify-between border-r no-print lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           sidebarCollapsed ? "lg:w-20" : "lg:w-64"
         }`}
         style={{
@@ -731,7 +731,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 >
                   <span className={`flex items-center min-w-0 ${sidebarCollapsed ? "justify-center" : "gap-3"}`}>
                     <Icon className="w-5 h-5 shrink-0" />
-                    {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    <span
+                      className={`grid transition-[grid-template-columns,opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        sidebarCollapsed
+                          ? "grid-cols-[0fr] opacity-0 -translate-x-1"
+                          : "grid-cols-[1fr] opacity-100 translate-x-0"
+                      }`}
+                    >
+                      <span className="overflow-hidden whitespace-nowrap">{item.label}</span>
+                    </span>
                   </span>
                   {!sidebarCollapsed && item.badge && (
                     <span
